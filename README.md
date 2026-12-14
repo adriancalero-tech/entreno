@@ -65,11 +65,15 @@ La ficha diaria opcional registra energía, fatiga, agujetas, molestia muscular/
 
 ## Motor de sugerencias
 
-Solo usa efectivas del mismo ejercicio y equipo. Primero muestra el resultado anterior y cuánto ha pasado. Con trabajo incompleto o tras más de 21 días, ofrece una referencia sin subida. A carga uniforme se prioriza una repetición adicional en una serie dentro del rango. Si bajan las reps totales a igual carga o el RIR es inferior al objetivo, propone mantener. Para proponer una subida hacen falta dos exposiciones completas en fechas distintas y próximas, con la misma prescripción y carga, todas las series en el máximo y RIR registrado compatible. Se pide valorar la técnica; el sistema no la mide.
+En Inicio y en la ficha del próximo entrenamiento puedes ver el objetivo de la primera serie si repites el equipo indicado. Durante el entrenamiento, confirma el equipo con un toque o escribe su nombre en «Variante y descansos». La última carga anotada sigue visible aunque falte la variante; solo las efectivas del mismo ejercicio y equipo identificado sirven para calcular objetivos. Elegir otro equipo no reasigna las series ya anotadas.
 
-El salto base parte de los ajustes de tren superior/inferior: máximo predeterminado de 1 kg en aislamientos, 2,5 kg en multiarticulares y 5 kg en básicos inferiores con barra. Puedes indicar el salto real por ejercicio y equipo. Si supera el 5 % se mantiene la referencia. La fatiga elevada, poca energía, agujetas intensas o molestias frenan la subida; la percepción izquierda de fatiga se aplica en tren inferior. Ante molestias articulares no se propone una carga. No se sustituye ningún ejercicio.
+- Si hay margen y se ha registrado el RIR, intenta sumar una repetición en la serie con menos reps sin salir del rango. En unilaterales cuenta el lado con menos reps. Si usaste cargas distintas se muestran las referencias por serie, sin proponer subidas.
+- Para subir hacen falta dos exposiciones completas en fechas distintas, separadas por un máximo de 21 días, la última hace 21 días o menos. Misma prescripción y carga, todas las series en el máximo y RIR compatible. La técnica la valoras tú; la app no la mide. Si bajan las reps a igual peso, falta RIR, hay trabajo incompleto o han pasado más de tres semanas, no se propone subir.
+- Si dos exposiciones comparables quedan por debajo del mínimo de reps o de RIR, se puede sugerir bajar un salto. Durante la sesión se recalcula al confirmar cada efectiva: se toma como referencia lo hecho hoy y se puede proponer bajar ya tras una serie demasiado exigente. No se combinan variantes ni se propone aumentar el peso dentro del ejercicio.
 
-Aceptar una propuesta copia **solo el peso** en la siguiente efectiva totalmente vacía. Puedes editarlo, ignorarlo o introducir el tuyo. Nunca se marcan reps, RIR ni series como realizados al aceptar.
+El salto base parte de los ajustes de tren superior/inferior: máximo predeterminado de 1 kg en aislamientos, 2,5 kg en multiarticulares y 5 kg en básicos inferiores con barra. En «Salto de carga» puedes indicar el incremento real por ejercicio y equipo. No se propone un salto superior al 5 %. El solapamiento muscular en las últimas 48 horas, la fatiga elevada, poca energía, agujetas intensas o molestias frenan la subida; la percepción izquierda de fatiga se aplica en tren inferior. Ante molestias articulares no se propone una carga, ni siquiera en las aproximaciones.
+
+Aceptar una propuesta copia **solo el peso** en la primera efectiva pendiente y únicamente si está vacía. Si has empezado a editarla no se sobrescribe ni se salta a otra. Puedes modificar o ignorar cualquier propuesta. Nunca se marcan reps, RIR ni series como realizados al aceptar.
 
 ## Datos
 

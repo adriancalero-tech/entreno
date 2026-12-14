@@ -91,6 +91,73 @@ export function verifyInsights(api,check,saved) {
     const hist=structuredClone(base);for(const s of hist) s.exercises[0].workingSets[0].reps="8";
     assert.match(rec(hist).text,/estable.*9 reps/);
   });
+  check("Objetivos por serie: +1 total dentro del rango, una referencia por cada carga, sin redondear microdiscos",()=>{
+    const hist=structuredClone(base);
+    for (const s of hist) s.exercises[0].workingSets[1].reps="8";
+    const next=rec(hist);
+    assert.equal(next.kind,"reps");
+    assert.deepEqual(plain(next.targets.map(t=>t.reps)),[10,9,10]);
+    hist[1].exercises[0].workingSets[1].weight="57.5";
+    assert.deepEqual(plain(rec(hist).targets.map(t=>t.weight)),[60,57.5,60]);
+    assert.equal(rec(hist).kind,"hold");
+    const micro=rec(base,{}, {...config,variantSteps:{[exercise.id+"|barra"]:1.25}});
+    assert.equal(micro.weight,61.25);
+    assert.deepEqual(plain(micro.targets),Array(3).fill({weight:61.25,reps:6}));
+  });
+  check("Dos esfuerzos excesivos sugieren bajar solo un salto disponible y nunca más del 5 %",()=>{
+    const hist=structuredClone(base);
+    for (const s of hist) s.exercises[0].workingSets[1].actualRir="0";
+    const next=rec(hist);
+    assert.equal(next.kind,"reduce");assert.equal(next.weight,57.5);
+    assert.equal(rec(hist,{}, {...config,variantSteps:{[exercise.id+"|barra"]:5}}).targets,undefined);
+    assert.equal(rec(hist,{pain:"Articular"}).targets,undefined);
+    hist[1].exercises[0].workingSets[1].actualRir="";
+    assert.equal(rec(hist).kind,"hold");
+    assert.equal(rec(hist).targets[0].weight,60);
+  });
+  check("D → A: el trabajo coincidente reciente frena la subida, no el inicio; unilateral usa el lado limitante",()=>{
+    const savedState=api.getState();
+    const lastD=entry(d,0,"2026-04-04",30,12,"Mancuernas"), copy=structuredClone(exercise);
+    api.setState({...api.defaults(),history:[lastD,...base]});
+    assert.match(api.progression(copy,Date.parse("2026-04-05T10:00:00Z")).text,/48 h/);
+    assert.equal(api.progression(copy,Date.parse("2026-04-06T10:00:00Z")).kind,"raise");
+    const leg=entry(c,2,"2026-04-02",40,12,"Mancuernas","3");
+    const bulgarian=leg.exercises[2];
+    bulgarian.workingSets.forEach(set=>set.repsRight="9");
+    const goals=I.suggest(bulgarian,[leg],config,{},today);
+    assert.deepEqual(plain(goals.targets.map(t=>t.reps)),[10,9]);
+    assert.equal(I.suggest(bulgarian,[leg],config,{left:"Fatiga alta"},today).targets,undefined);
+    api.setState(savedState);
+  });
+  check("Sesión activa: reajusta tras una serie difícil. Ni un borrador, ni una aproximación ni otra máquina cambian la propuesta",()=>{
+    const savedState=api.getState();
+    const s=api.createSession(a), ex=s.exercises[0], set=ex.workingSets[0];
+    const now=Date.parse(today+"T16:00:00Z");
+    ex.variant="Barra";
+    api.setState({...api.defaults(),activeSession:s,history:base});
+    const get=()=>api.progression(ex,now);
+    Object.assign(ex.warmupSets[0],{weight:"12",reps:"2",completed:true});
+    Object.assign(set,{weight:"62.5",reps:"5",actualRir:"0",variant:"Barra",completedAt:new Date(now).toISOString()});
+    assert.equal(get().kind,"raise");
+    set.completed=true;
+    const before=JSON.stringify(api.getState());
+    assert.equal(get().kind,"reduce");
+    assert.deepEqual(plain(get().targets[1]),{weight:60,reps:6});
+    assert.equal(JSON.stringify(api.getState()),before);
+    set.weight="85";
+    assert.equal(get().targets,undefined); // No saltar de 85 a 62,5 con un incremento de 2,5.
+    set.weight="62.5";
+    set.variant="Máquina 10";
+    assert.equal(get().targets,undefined); // Tampoco se hereda una subida de barra a mitad de ejercicio.
+    set.variant="Barra";
+    ex.variant="Máquina 33";assert.equal(get().targets,undefined);
+    ex.variant="Barra";api.getState().history=[];
+    set.actualRir="2";set.reps="7";set.weight="55";
+    assert.equal(get().kind,"live");assert.equal(get().targets[1].weight,55);
+    api.getState().wellness=[{date:today,pain:"Articular"}];
+    assert.equal(get().targets,undefined);
+    api.setState(savedState);
+  });
   check("Métricas: Epley solo cuando procede, kilos×reps bilaterales y por pierna, faltantes nunca son cero",()=>{
     const set=exercise.workingSets[0];
     assert.equal(I.row(set,exercise).volume,600);

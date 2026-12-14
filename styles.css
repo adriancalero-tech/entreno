@@ -170,6 +170,18 @@ dialog::backdrop { background: rgb(0 0 0 / 75%); backdrop-filter: blur(3px); }
 .panel .row > select { width:auto; } .feature-fields label { min-width:0; }
 .panel textarea { margin:6px 0 12px; } .panel summary:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); }
 .progress-note .button { margin:8px 0; } .progress-note details { margin-top:5px; }
+.coach { color:var(--text); background:var(--surface-2); border-color:var(--border); font-size:.88rem; font-weight:500; overflow-wrap:anywhere; }
+.coach p { margin:7px 0; } .coach small { color:#b6c0cb; font-size:.78rem; }
+.coach > strong { color:var(--warning); } .coach.available > strong,.day-goal b { color:var(--accent); }
+.coach details { color:var(--muted); } .coach summary { padding:12px 0; }
+.goal-sets,.equipment-shortcuts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:9px 0; }
+.goal-set { padding:6px 8px; background:var(--surface); border-radius:8px; font-size:.8rem; font-variant-numeric:tabular-nums; }
+.goal-set.next { font-weight:800; outline:1px solid var(--accent); }
+.equipment-shortcuts { margin:2px 14px 12px; font-size:.82rem; }
+.equipment-shortcuts span { width:100%; color:var(--muted); }
+.equipment-shortcuts button { min-height:44px; padding:8px 12px; overflow-wrap:anywhere; max-width:100%; }
+.day-goal,.goal-list { margin:10px 0 0; font-size:.85rem; overflow-wrap:anywhere; }
+.goal-list { padding:0; list-style:none; } .goal-list li { margin:12px 0; }
 .cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin:12px 0; text-align:center; }
 .cal-grid small { color:var(--muted); } .cal-day, .period-nav button { background:var(--surface-2); color:var(--text); border:1px solid var(--border); border-radius:9px; min-height:44px; }
 .cal-day { padding:4px 0; display:grid; justify-items:center; } .cal-day.selected { border-color:var(--accent); }

@@ -121,46 +121,126 @@ const Insights = (() => {
     return out.sort((a,b)=>a.at-b.at);
   }
   const best = rows => rows.reduce((a,b)=>!a || b.weight>a.weight || b.weight===a.weight && b.reps>a.reps?b:a,null);
+  const jointWarning=w=>w?.pain==="Articular" || w?.left==="Molestia articular";
   function caution(w,lower) {
-    if (w?.pain==="Articular" || w?.left==="Molestia articular") return "Has registrado molestia articular. Evita forzar la progresión; no se propone una carga.";
+    if (jointWarning(w)) return "Has registrado molestia articular. Evita forzar la progresión; no se propone una carga.";
     if (w?.energy==="Baja" || w?.fatigue==="Alta" || w?.soreness==="Intensas" || w?.pain==="Muscular" || (lower && ["Fatiga alta","Fatiga muscular"].includes(w?.left))) return "La recuperación registrada hoy aconseja no subir la carga.";
     return "";
   }
-  function suggest(ex,history,settings,well,today=dateKey()) {
+  function loadStep(ex,settings) {
+    const compound=/^3p1-(sentadilla|peso-muerto|prensa|plano|inclinado|press-hombro|remo-.+|jalon.*|bulgara)$/.test(ex.id);
+    const groupStep=ex.group==="lower"?settings.lowerIncrement:settings.upperIncrement;
+    const defaultStep=compound?(/barra/.test(variant(ex.variant)) && ex.group==="lower"?5:2.5):1;
+    return settings.variantSteps?.[ex.id+"|"+variant(ex.variant)] ?? Math.min(groupStep,defaultStep);
+  }
+  function shifted(weight,step,sign) {
+    if (!Number.isFinite(step) || step<=0 || step>weight*.05+1e-8) return null;
+    const next=+(weight+sign*step).toFixed(4);
+    return next>0 && Math.abs(next-weight-sign*step)<1e-8 ? next : null;
+  }
+  function samePlan(p,ex) {
+    return p?.full && p.rows.length===ex.workingSets.length && p.ex.workingSets.every((set,i)=>
+      ["minReps","maxReps","targetRir"].every(k=>String(set[k])===String(ex.workingSets[i][k])));
+  }
+  const effortMiss=(r,set)=>r.rir!==null && r.rir<parseInt(set.targetRir,10);
+  const tooHard=(r,set)=>r.reps<set.minReps || effortMiss(r,set);
+  const withinRange=(reps,set)=>Math.min(set.maxReps,Math.max(set.minReps,reps));
+  const flatTargets=(ex,weight)=>ex.workingSets.map(set=>({weight,reps:set.minReps}));
+  function suggest(ex,history,settings,well,today=dateKey(),overlap=null) {
     const evidence=exposures(history,ex.id,ex.variant,true).filter(p=>p.date<=today);
     const last=evidence.at(-1), previous=evidence.at(-2);
     const warn=caution(well,ex.group==="lower");
     const hold=(text,extra={})=>({kind:"hold",text,...extra});
-    if (!last?.rows.length) return {kind:"none",text:[warn,"Sin evidencia comparable. Identifica la máquina o variante y registra una serie efectiva con carga y repeticiones."].filter(Boolean).join(" ")};
+    if (!last?.rows.length) return {kind:"none",text:warn || (identified(ex.variant)
+      ?"Necesito una serie efectiva con peso y repeticiones en este equipo para darte una referencia."
+      :"Confirma el equipo para obtener una propuesta. Si es una máquina, indica cuál (por ejemplo, Máquina 2).")};
     const recent=last.rows, weight=recent[0].weight, ago=days(last.date,today);
     const summary=last.date+" · "+recent.map(r=>r.weight+" kg × "+(r.right===null?r.reps:r.left+"/"+r.right)).join(" · ");
     const bits={summary,ago};
-    if (warn && /articular/.test(warn)) return hold(warn,bits);
-    if (recent.some(r=>r.weight!==weight) || weight<=0) return hold("Cargas variables o sin lastre: consulta las series; no hay un único peso objetivo.",bits);
+    if (jointWarning(well)) return hold(warn,bits);
     const target=ex.workingSets[0];
-    const comparable=p=>p?.full && p.rows.every(r=>r.weight===weight) && p.ex.workingSets.length===ex.workingSets.length && p.ex.workingSets.every((s,i)=>["minReps","maxReps","targetRir"].every(k=>String(s[k])===String(ex.workingSets[i][k])));
+    const comparable=p=>samePlan(p,ex) && p.rows.every(r=>r.weight===weight);
     const top=p=>comparable(p) && p.rows.every((r,i)=>r.reps>=ex.workingSets[i].maxReps && r.rir!==null && /^\d/.test(ex.workingSets[i].targetRir) && r.rir>=parseInt(ex.workingSets[i].targetRir,10));
     const repsTotal=p=>p.rows.reduce((n,r)=>n+r.reps,0);
-    const falling=comparable(last) && comparable(previous) && repsTotal(last)<repsTotal(previous);
+    const consecutive=previous && days(previous.date,last.date)>0 && days(previous.date,last.date)<=21;
+    const paired=consecutive && comparable(last) && comparable(previous);
+    const falling=paired && repsTotal(last)<repsTotal(previous);
+    if (paired) bits.delta=repsTotal(last)-repsTotal(previous);
     if (warn) return hold((falling?"Han bajado las repeticiones a igual carga. ":"")+warn+" Mantén o reduce el esfuerzo según te encuentres.",bits);
-    if (ago>21 || !comparable(last)) return hold(ago>21?"Han pasado más de 3 semanas. Revalora la carga antes de retomarla.":"Exposición parcial o prescripción distinta: conserva la referencia, sin subir.",bits);
-    const base={...bits,weight};
-    const reps=Math.min(...recent.map(r=>r.reps));
-    const lowRir=recent.some((r,i)=>r.rir!==null && r.rir<parseInt(ex.workingSets[i].targetRir,10));
-    if (lowRir || falling) return hold("Mantén "+weight+" kg: "+(lowRir?"el esfuerzo superó el RIR previsto.":"las repeticiones bajaron a igual carga."),base);
-    if (top(last) && top(previous) && days(previous.date,last.date)<=21 && previous.date!==last.date) {
-      const compound=/^3p1-(sentadilla|peso-muerto|prensa|plano|inclinado|press-hombro|remo-.+|jalon.*|bulgara)$/.test(ex.id);
-      const groupStep=ex.group==="lower"?settings.lowerIncrement:settings.upperIncrement;
-      const step=settings.variantSteps?.[ex.id+"|"+variant(ex.variant)] ?? Math.min(groupStep,compound?(/barra/.test(variant(ex.variant)) && ex.group==="lower"?5:2.5):1);
-      if (step>0 && step<=weight*.05+1e-8) {
-        const next=+(weight+step).toFixed(2);
-        return {kind:"raise",text:"Puedes valorar "+next+" kg × "+target.minReps+" si la técnica fue estable: dos exposiciones completas en el máximo con RIR compatible.",...bits,weight:next};
-      }
+    if (ago>21 || !samePlan(last,ex)) return hold(ago>21?"Han pasado más de 3 semanas. Revalora la carga antes de retomarla.":"Última referencia parcial o con otra prescripción. No hay base para subir.",bits);
+    if (recent.some(r=>r.weight<=0)) return hold("Hay series sin lastre. Mantén una ejecución cómoda; no se calcula un aumento en kg.",bits);
+    const hard=p=>p.rows.some((r,i)=>tooHard(r,ex.workingSets[i]));
+    const step=loadStep(ex,settings);
+    const targets=recent.map((r,i)=>({weight:r.weight,reps:withinRange(r.reps,ex.workingSets[i])}));
+    if (!comparable(last)) {
+      if (hard(last)) return hold("Usaste pesos distintos y alguna serie fue demasiado exigente. Revisa las cargas una a una.",bits);
+      return hold("Usaste distintos pesos. Repite la referencia de cada serie sin subir.",{...bits,targets});
+    }
+    const base={...bits,weight,targets};
+    if (hard(last) && paired && hard(previous)) {
+      const lower=shifted(weight,step,-1);
+      return lower===null ? hold("Dos sesiones por debajo del rango o del RIR. Revisa la carga sin forzar; el salto disponible supera el 5 %.",bits)
+        : {kind:"reduce",text:"Valora bajar un salto a "+lower+" kg. En las dos últimas sesiones faltaron repeticiones o margen de RIR.",...bits,weight:lower,targets:flatTargets(ex,lower)};
+    }
+    if (hard(last)) {
+      const low=recent.some((r,i)=>effortMiss(r,ex.workingSets[i]));
+      return hold((low?"El esfuerzo superó el RIR previsto.":"No llegaste al mínimo de repeticiones.")+" Ajusta el peso si lo necesitas y recupera margen antes de subir.",bits);
+    }
+    if (falling) return hold("Mantén "+weight+" kg: las repeticiones bajaron a igual carga. No fuerces una repetición extra.",{...base,targets:flatTargets(ex,weight)});
+    if (overlap) return hold("Hace menos de 48 h trabajaste "+overlap.muscles.join(", ")+". Mantén margen y ajusta según tu recuperación.",{...base,targets:flatTargets(ex,weight)});
+    if (paired && top(last) && top(previous)) {
+      const next=shifted(weight,step,1);
+      if (next!==null) return {kind:"raise",text:"Dos sesiones completas en el máximo con RIR compatible. Si la técnica fue estable, prueba "+next+" kg × "+target.minReps+".",...bits,weight:next,targets:flatTargets(ex,next)};
       return hold("Mantén "+weight+" kg: el incremento disponible supera el 5 %. Si tienes microcargas, ajusta el salto del equipo.",base);
     }
-    const stagnant=comparable(previous) && repsTotal(previous)===repsTotal(last);
-    const below=reps<target.maxReps;
-    return hold("Mantén "+weight+" kg. "+(below?(stagnant?"Rendimiento estable. ":"")+"Busca "+Math.min(target.maxReps,reps+1)+" reps en una serie, respetando el RIR.":"Antes de subir, confirma dos exposiciones completas con RIR registrado."),base);
+    if (recent.some(r=>r.rir===null)) return hold("Mantén "+weight+" kg. Falta el RIR de alguna serie: anótalo para valorar una subida.",base);
+    if (!/^\d/.test(target.targetRir)) return hold("Repite la referencia sin subir. El ejercicio no tiene un objetivo de RIR obligatorio.",base);
+    const candidates=recent.map((r,i)=>({i,r})).filter(({r,i})=>r.reps<ex.workingSets[i].maxReps);
+    if (candidates.length) {
+      const {i}=candidates.sort((a,b)=>a.r.reps-b.r.reps || b.r.rir-a.r.rir)[0];
+      targets[i].reps++;
+      return {kind:"reps",...base,text:(bits.delta===0?"Rendimiento estable. ":"")+"Mantén "+weight+" kg y busca "+targets[i].reps+" reps en S"+(i+1)+" si respetas el RIR. Una más en total."};
+    }
+    return hold("Mantén "+weight+" kg. Confirma el máximo y el RIR en dos exposiciones comparables antes de subir.",base);
+  }
+  // Solo las efectivas confirmadas de hoy modifican la referencia histórica.
+  // Un objetivo para una serie ya editada nunca autoriza sobrescribirla.
+  function forSession(ex,plan,settings,well,now=Date.now()) {
+    const safe=text=>({kind:"hold",text});
+    const warning=caution(well,ex.group==="lower");
+    if (warning) return safe(warning);
+    if (!identified(ex.variant) || ex.status==="skipped") return plan;
+    const completed=done(ex);
+    const different=set=>variant(set.variant ?? ex.variant)!==variant(ex.variant);
+    if (ex.workingSets.some(set=>different(set) && (set.completed || set.weight || set.reps || set.repsRight || set.actualRir)))
+      return safe("Has cambiado de equipo. Conserva los registros de cada variante por separado; no se propone una carga para esta combinación.");
+    if (!completed.length) return plan;
+    const latest=completed.sort((a,b)=>Date.parse(a.completedAt)-Date.parse(b.completedAt)).at(-1), r=row(latest,ex);
+    if (!r || r.weight<=0 || dateKey(latest.completedAt)!==dateKey(now))
+      return safe("Revisa tu referencia de hoy. No hay una serie reciente con carga y repeticiones válidas.");
+    const step=loadStep(ex,settings);
+    if (tooHard(r,latest)) {
+      const lower=shifted(r.weight,step,-1);
+      if (lower===null) return safe("Esta serie quedó fuera del rango o del RIR. Reduce el esfuerzo antes de seguir; revisa el salto de tu equipo.");
+      if (plan.targets?.some((t,i)=>!ex.workingSets[i].completed && t.weight<lower))
+        return safe("La última serie fue demasiado exigente y un salto no basta para volver a la referencia. Revisa la carga antes de continuar.");
+      return {kind:"reduce",text:"La última serie quedó por debajo del rango o del RIR. Valora bajar un salto y recuperar margen.",targets:flatTargets(ex,lower)};
+    }
+    if (plan.kind==="reduce" && r.weight>plan.weight) return plan;
+    // No insistir en subir después de una serie difícil o sin RIR.
+    const protect=completed.some(set=>{
+      const sample=row(set,ex);
+      return !sample || sample.rir===null || tooHard(sample,set);
+    });
+    const targets=ex.workingSets.map((set,i)=>{
+      const prior=plan.targets?.[i];
+      const weight=Math.min(r.weight,prior?.weight??r.weight);
+      const reps=protect ? set.minReps : Math.min(withinRange(r.reps,set),prior?.reps??set.maxReps);
+      return {weight,reps};
+    });
+    return {kind:"live",targets,text:protect
+      ?"Mantén margen. Hay una serie exigente o sin RIR; no subas el peso durante este ejercicio."
+      :"Referencia de hoy: "+r.weight+" kg × "+r.reps+". Conserva el RIR objetivo en la siguiente serie."};
   }
   // Una serie = un grupo principal. El mapa de recuperación sí incluye secundarios.
   function primary(ex,set) {
@@ -202,5 +282,5 @@ const Insights = (() => {
     }
     return stats;
   }
-  return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,suggest,primary,aggregate};
+  return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,jointWarning,suggest,forSession,loadStep,primary,aggregate};
 })();

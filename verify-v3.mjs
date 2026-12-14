@@ -154,11 +154,11 @@ progressionExercise.status = "completed";
 progressionExercise.warmupSets.forEach(set => { set.status = "skipped"; set.reps = "0"; });
 progressionSession.finishedAt = new Date().toISOString();
 api.setState({ ...api.defaults(), history: [progressionSession] });
-const progressionBefore = api.progression(exercise("press-inclinado"), "upper");
+const progressionBefore = api.progression(exercise("press-inclinado"));
 progressionExercise.warmupSets.forEach(set => { set.status = "completed"; set.reps = "999"; });
 check("8. La progresión ignora por completo las aproximaciones", () => {
   assert.equal(progressionBefore.kind,"none");
-  assert.deepEqual(api.progression(exercise("press-inclinado"), "upper"), progressionBefore);
+  assert.deepEqual(api.progression(exercise("press-inclinado")), progressionBefore);
 });
 
 const skipSession = withSession("push");
@@ -414,15 +414,17 @@ check("Variantes y descansos editables, progresión y referencias aisladas", () 
   const recorded = api.getState().history[0].exercises[0];
   assert.equal(recorded.workingSets[0].variant, "Máquina 1");
   const fresh = api.createSession(a).exercises[0];
+  // La consulta de la sesión siguiente se hace sin fatiga solapada reciente.
+  const nextVisit=Date.now()+4*86400000;
   fresh.variant = "Máquina 2";
-  assert.equal(api.progression(fresh,"upper").kind,"none");
+  assert.equal(api.progression(fresh,nextVisit).kind,"none");
   assert.equal(api.suggestedWarmupWeight(fresh,fresh.warmupSets[0]),null);
   fresh.variant = "Máquina 1";
-  assert.equal(api.progression(fresh,"upper").kind,"hold");
-  assert.match(api.progression(fresh,"upper").text,/dos exposiciones/);
+  assert.equal(api.progression(fresh,nextVisit).kind,"hold");
+  assert.match(api.progression(fresh,nextVisit).text,/dos exposiciones/);
   assert.equal(api.suggestedWarmupWeight(fresh,fresh.warmupSets[0]),32);
   recorded.workingSets[0].actualRir = "0";
-  assert.match(api.progression(fresh,"upper").text,/superó el RIR/);
+  assert.match(api.progression(fresh,nextVisit).text,/superó el RIR/);
   recorded.workingSets[0].variant = "Máquina 3";
   assert.equal(api.suggestedWarmupWeight(fresh,fresh.warmupSets[0]),null);
 });
