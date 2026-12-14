@@ -108,6 +108,28 @@ async function scenario(browser, width, height) {
     await page.getByRole("button",{name:"VER ENTRENAMIENTO B"}).waitFor();
     assert.equal((await state()).history.length,1);
     assert.equal((await state()).activeSession,null);
+    // A real registrada arriba. Completar el recorrido sin sembrar el historial a mano.
+    for (const letter of ["B","C"]) {
+      await press("VER ENTRENAMIENTO "+letter);
+      await press("COMENZAR ENTRENAMIENTO");
+      await press("FINALIZAR ENTRENAMIENTO"); await press("GUARDAR PARCIAL");
+    }
+    await press("OMITIR D Y PASAR A A");
+    await page.reload();
+    const historyBefore=(await state()).history;
+    await press("VER ENTRENAMIENTO A");
+    await press("COMENZAR ENTRENAMIENTO");
+    const reference=ex.locator(".last-session");
+    assert.ok(await reference.isVisible());
+    assert.match(await reference.innerText(),/42\.5 kg × 9.*Máquina QA/);
+    assert.equal(await working.locator('[data-field="weight"]').inputValue(),"");
+    assert.equal(await ex.locator('[data-action="accept-load"]').count(),0);
+    await noOverflow();
+    await ex.locator(".exercise-options > summary").click();
+    await ex.locator('[data-option="variant"]').fill("Máquina diferente");
+    await press("APLICAR A ESTA SESIÓN");
+    assert.doesNotMatch(await reference.innerText(),/42\.5 kg/);
+    assert.deepEqual((await state()).history,historyBefore);
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }

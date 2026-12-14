@@ -575,11 +575,35 @@ function renderSession() {
   renderTimer();
 }
 
+// Una referencia visible no autoriza a comparar cargas ni a sugerir un peso.
+function renderLastWeights(ex) {
+  const exact = Insights.identified(ex.variant);
+  const selected = variantKey(ex.variant);
+  for (const session of state.history) {
+    const prior = session.exercises.find(item => item.id === ex.id);
+    if (!prior || exerciseStatus(prior) === "skipped") continue;
+    const matches = set => !exact || variantKey(set.variant ?? prior.variant) === selected;
+    const sets = Insights.done(prior).filter(set => matches(set) && set.weight != null &&
+      String(set.weight).trim() !== "" && Number.isFinite(Number(set.weight)) && Number(set.weight) >= 0);
+    if (!sets.length) continue;
+    const lines = sets.map(set => {
+      const equipment = String(set.variant ?? prior.variant ?? "").trim() || "Sin identificar";
+      const rir = set.actualRir != null && set.actualRir !== "" ? " · RIR " + set.actualRir : "";
+      const number = set.number ?? prior.workingSets.indexOf(set) + 1;
+      return `<div>S${escapeHtml(number)} · <b>${escapeHtml(set.weight)} kg × ${escapeHtml(repText(set))}</b>${escapeHtml(rir)} · ${escapeHtml(equipment)}</div>`;
+    });
+    const warmups = (prior.warmupSets || []).filter(set => set.status === "completed" && matches(set));
+    const warmupText = warmups.map(set => `${set.weight ?? "—"} kg × ${set.reps || "—"} · ${set.variant ?? prior.variant ?? ""}`).join(" · ");
+    return `<div class="last-session"><strong>Última vez · efectivas</strong>
+      ${lines.join("")}
+      ${exact ? "" : "<p>Solo como referencia. Identifica el equipo en «Variante y descansos» para comparar cargas.</p>"}
+      ${warmups.length ? `<details class="last-warmups"><summary>Aproximaciones utilizadas</summary><span>${escapeHtml(warmupText)}</span></details>` : ""}</div>`;
+  }
+  return `<div class="last-session">${exact ? "Sin pesos registrados para esta variante." : "Aún no hay pesos de series efectivas para este ejercicio."}</div>`;
+}
+
 function renderExercise(ex, exIndex, day) {
   const status=exerciseStatus(ex),done=status==="completed",skipped=status==="skipped",current=exIndex===state.activeSession.currentExercise&&!done&&!skipped;
-  const latest = latestExercise(ex);
-  const lastText = latest ? latest.workingSets.filter(set=>set.completed).map(set=>`${set.weight || "—"} kg × ${repText(set)}${set.actualRir != null && set.actualRir !== "" ? ` (RIR ${set.actualRir})` : ""}`).join(" · ") : "Sin registros comparables";
-  const lastWarmups = latest?.warmupSets?.filter(set => set.status === "completed" && variantKey(set.variant ?? latest.variant) === variantKey(ex.variant));
   const programEx = day.exercises.find(e=>e.id===ex.id);
   const recommendation = suggestionCard(ex,exIndex,done);
   const label=skipped?"OMITIDO":done?"COMPLETADO":current||status==="active"?"EN CURSO":"PENDIENTE";
@@ -587,7 +611,7 @@ function renderExercise(ex, exIndex, day) {
   const maxReps = Math.max(...ex.workingSets.map(set => set.maxReps));
   return `<details class="exercise-card ${done ? "done" : ""} ${skipped ? "skipped" : ""} ${current ? "current" : ""}" data-exercise="${exIndex}" ${current || skipped ? "open" : ""}>
     <summary class="exercise-summary"><div><span class="badge ${done ? "accent" : skipped ? "warning" : ""}">${label}</span><h3>${escapeHtml(ex.name)}</h3><div class="exercise-meta"><span>${ex.warmupSets.length} aprox. · ${ex.workingSets.length} efectivas</span><span>${minReps}-${maxReps} reps${ex.note ? " por pierna" : ""}</span><span>RIR ${escapeHtml(ex.workingSets.map(set=>set.targetRir).join(" / "))}</span><span>Entre series: ${formatTime(ex.restSeconds)}</span><span>Al siguiente: ${formatTime(ex.transitionRestSeconds)}</span></div></div></summary>
-    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${renderExerciseOptions(ex, exIndex, programEx)}<div class="last-session"><strong>Última vez · efectivas:</strong> ${escapeHtml(lastText)}${lastWarmups?.length ? `<details class="last-warmups"><summary>Aproximaciones utilizadas</summary><span>${escapeHtml(lastWarmups.map(set => `${set.weight || "—"} kg × ${set.reps || "—"}`).join(" · "))}</span></details>` : ""}</div>${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${recommendation}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
+    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${recommendation}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
 }
 
 function variantTag(record) {

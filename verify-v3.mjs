@@ -627,8 +627,67 @@ check("Una parcial sin solapamiento no oculta la última serie coincidente, incl
   assert.equal(api.recoveryPlan(c,sunday+hour).overlap.at,sunday-40*hour);
   assert.equal(api.cycleState().next.id,c.id);
 });
-// Solo lectura: los archivos opcionales se comparan en memoria y nunca se escriben.
+check("Al repetir A tras recargar se ven las cargas guardadas, con o sin equipo, sin rellenar la nueva serie", () => {
+  for (const variant of ["","Máquina","Máquina 2"]) {
+    api.setState(api.defaults());
+    api.startDay(a.id);
+    const active = api.getState().activeSession;
+    active.exercises[0].variant=variant;
+    for (const [field,value] of [["weight","42.5"],["reps","9"]]) {
+      api.updateInput({dataset:{series:"working",exercise:"0",set:"0",field},value});
+    }
+    api.toggleSet(0,0);
+    api.finishSession();
+    api.setState(api.storage.load());
+    assert.equal(api.getState().history[0].exercises[0].workingSets[0].weight,"42.5");
+    const before=JSON.stringify(api.getState().history);
+    const fresh=api.createSession(a);
+    api.getState().activeSession=fresh;
+    const ex=fresh.exercises[0];
+    const html=api.renderExercise(ex,0,a);
+    assert.match(html,/42\.5 kg × 9/);
+    assert.match(html,/Solo como referencia/);
+    assert.ok(html.includes(variant||"Sin identificar"));
+    assert.equal(ex.workingSets[0].weight,"");
+    assert.equal(ex.variant,"");
+    assert.equal(api.progression(ex).kind,"none");
+    assert.equal(api.suggestedWarmupWeight(ex,ex.warmupSets[0]),null);
+    assert.equal(JSON.stringify(api.getState().history),before);
+  }
+});
+check("La referencia filtra las series por equipo, respeta omisiones y no convierte un historial mixto en sugerencia", () => {
+  const mixed=loggedSession(a,sunday,0), prior=mixed.exercises[0];
+  Object.assign(prior.workingSets[0],{weight:"50",variant:"Máquina 1",actualRir:"0"});
+  Object.assign(prior.workingSets[1],{weight:"52.5",reps:"7",variant:"Máquina 2",completed:true});
+  Object.assign(prior.workingSets[2],{weight:"123",variant:"Máquina 1",completed:false});
+  const skipped=loggedSession(a,sunday+hour,0);
+  skipped.exercises[0].status="skipped";
+  const pending=loggedSession(a,sunday+2*hour);
+  Object.assign(pending.exercises[0].warmupSets[0],{weight:"888",status:"completed"});
+  const fresh=api.createSession(a), ex=fresh.exercises[0];
+  api.setState({...api.defaults(),activeSession:fresh,history:[pending,skipped,mixed]});
+  const html=()=>api.renderExercise(ex,0,a);
+  assert.match(html(),/50 kg × 8.*RIR 0.*Máquina 1.*52\.5 kg × 7.*Máquina 2/);
+  assert.doesNotMatch(html(),/(123|888|40) kg/);
+  ex.variant="Máquina 1";
+  assert.match(html(),/50 kg × 8/);
+  assert.doesNotMatch(html(),/52\.5 kg/);
+  assert.equal(api.suggestedWarmupWeight(ex,ex.warmupSets[0]),null);
+  ex.variant="Máquina 3";
+  assert.match(html(),/Sin pesos registrados para esta variante/);
+  assert.doesNotMatch(html(),/(50|52\.5) kg/);
+});
+check("Referencia unilateral: cero kg, RIR cero, ambos lados y equipo escapado", () => {
+  const last=loggedSession(c,sunday,2), fresh=api.createSession(c);
+  Object.assign(last.exercises[2].workingSets[0],{weight:0,reps:"8",repsRight:"10",actualRir:0,variant:"<Banco>"});
+  api.setState({...api.defaults(),activeSession:fresh,history:[last]});
+  const html=api.renderExercise(fresh.exercises[2],2,c);
+  assert.match(html,/0 kg × 8 izq. \/ 10 der.*RIR 0.*&lt;Banco&gt;/);
+  assert.doesNotMatch(html,/<Banco>/);
+});
+
 verifyInsights(api,check,saved);
+// Solo lectura: los archivos opcionales se comparan en memoria y nunca se escriben.
 for (const [i, file] of process.argv.slice(2).entries()) {
   const raw = readFileSync(file, "utf8").replace(/^\uFEFF/,"");
   const original = JSON.parse(raw);
