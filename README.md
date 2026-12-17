@@ -45,6 +45,8 @@ En **Elige qué entrenar hoy** puedes empezar cualquier sesión, aunque no sea l
 
 En la ficha de B puedes activar la tercera serie de sentadilla para las próximas sesiones. En cada ejercicio, **Variante y descansos** permite identificar el equipo y ajustar los descansos de esa sesión, incluidos los de aproximación. El temporizador arranca en el límite inferior de los rangos y la transición tiene inicialmente el mismo valor que el descanso entre series.
 
+El press plano de A y C se realiza en máquina o con mancuernas. Las referencias de otras variantes de registros anteriores no se convierten en sugerencias para el entrenamiento actual; permanecen en el historial.
+
 Cada serie conserva la variante con la que empezaste a registrarla. Usa el mismo nombre para el mismo equipo, por ejemplo «Máquina 2», y el mismo criterio de peso para las mancuernas. «Máquina» o «Polea» sin identificar no generan comparaciones. Una sesión con variantes mezcladas puede aportar sus series identificadas a la gráfica de cada variante, pero no da derecho a subir de peso. Las búlgaras registran repeticiones de cada pierna.
 
 ## Agenda y recuperación

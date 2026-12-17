@@ -12,6 +12,32 @@ export function verifyInsights(api,check,saved) {
   }
   const base=[entry(a,0,"2026-03-26"),entry(a,0,"2026-04-02")], exercise=base[0].exercises[0];
   const rec=(hist=base,w,settings=config)=>I.suggest(exercise,hist,settings,w,today);
+  check("Press plano: A y C solo ofrecen máquina y mancuernas, conservan historial antiguo de barra y sus demás presses",()=>{
+    const old=api.getState();
+    const hist=[entry(a,2,"2026-04-02",90,12,"Barra"),entry(c,1,"2026-04-01",90,12,"Barra libre"),
+      entry(a,2,"2026-03-26",40,12,"Máquina 4"),entry(c,1,"2026-03-24",25,12,"Mancuernas"),
+      entry(a,0,"2026-03-20",60,10,"Barra")];
+    api.setState({...api.defaults(),history:hist});
+    const snapshot=JSON.stringify(hist);
+    for (const [day,index] of [[a,2],[c,1]]) {
+      const session=api.createSession(day), ex=session.exercises[index];
+      api.getState().activeSession=session;
+      assert.deepEqual(plain(api.recentEquipment(ex.id)),["Máquina 4","Mancuernas"]);
+      const html=api.renderExercise(ex,index,day);
+      assert.match(html,/data-equipment="Máquina"/);
+      assert.match(html,/data-equipment="Mancuernas"/);
+      assert.doesNotMatch(html,/data-equipment="Barra|<option value="Barra/);
+      assert.doesNotMatch(html,/90 kg/);
+      assert.equal(ex.variant,"");assert.equal(ex.workingSets[0].weight,"");
+      ex.variant="Máquina 4";
+      assert.match(api.renderExercise(ex,index,day),/40 kg × 12/);
+      assert.doesNotMatch(api.renderExercise(ex,index,day),/90 kg × 12/);
+    }
+    assert.deepEqual(plain(api.recentEquipment(a.exercises[0].id)),["Barra"]);
+    assert.equal(I.exposures(api.referenceHistory("3p1-plano"),"3p1-plano","Barra").length,1);
+    assert.equal(JSON.stringify(hist),snapshot);
+    api.setState(old);
+  });
   check("Reconoce automáticamente los pesos legacy, distintas prescripciones y RIR sin alterar el original",()=>{
     const savedState=api.getState();
     const push=api.workoutProgram.days[0];

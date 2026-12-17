@@ -72,13 +72,14 @@ function exercise(key, name, count, min, max, rir, rest, warmupSets, options = {
   };
 }
 const pressOptions = { variants: ["Barra", "Máquina", "Mancuernas"] };
+const flatPressOptions = { variants: ["Máquina", "Mancuernas"] };
 const curlTumbado = () => exercise("curl-tumbado", "Curl femoral tumbado", 2, 10, 15, 2, 120, light(), { group: "lower" });
 const laterales = () => exercise("laterales", "Elevaciones laterales", 2, 12, 20, "1-2", 90, light(8), { variants: ["Mancuernas", "Polea"] });
 const workoutProgram = { days: [
   { id: "3p1-a", letter: "A", name: "Torso completo", subtitle: "Hipertrofia equilibrada del tren superior · ≈60 min", group: "upper", exercises: [
     exercise("inclinado", "Press inclinado", 3, 6, 10, 2, 150, ramp(), pressOptions),
     exercise("jalon", "Jalón al pecho", 3, 6, 10, 2, 150, shortRamp()),
-    exercise("plano", "Press plano", 2, 8, 12, 2, 150, shortRamp(), pressOptions),
+    exercise("plano", "Press plano", 2, 8, 12, 2, 150, shortRamp(), flatPressOptions),
     exercise("remo-apoyado", "Remo con pecho apoyado", 2, 8, 12, 2, 150, light()),
     laterales(), exercise("predicador", "Curl predicador", 2, 8, 12, "1-2", 90, light()),
     exercise("triceps-cabeza", "Extensión de tríceps sobre la cabeza", 2, 10, 15, "1-2", 90, light())
@@ -92,7 +93,7 @@ const workoutProgram = { days: [
   ]},
   { id: "3p1-c", letter: "C", name: "Full Body", subtitle: "Énfasis posterior · fuerza global · ≈60 min", group: "upper", exercises: [
     exercise("peso-muerto", "Peso muerto convencional", 2, 4, 6, 3, 180, ramp(), { restMax: 240, variants: ["Barra desde el suelo"], group: "lower" }),
-    exercise("plano", "Press plano", 3, 8, 12, 2, 150, ramp(), pressOptions),
+    exercise("plano", "Press plano", 3, 8, 12, 2, 150, ramp(), flatPressOptions),
     exercise("bulgara", "Sentadilla búlgara", 2, 8, 12, "2-3", 150, light("5 por pierna"), { perLeg: true, note: "Repeticiones por pierna", group: "lower" }),
     curlTumbado(), exercise("remo-maquina", "Remo en máquina", 2, 8, 12, 2, 150, light()),
     exercise("reverse", "Reverse pec deck", 2, 12, 20, "1-2", 90, light(8))
@@ -369,6 +370,12 @@ function prescribedSets(ex) {
   return ex.thirdSet && state.settings.thirdSquatSet ? [...ex.workingSets, ex.workingSets[1]] : ex.workingSets;
 }
 function variantKey(value) { return String(value || "").trim().replace(/\s+/g, " ").toLowerCase(); }
+// Solo limita las opciones de hoy. Nunca reclasifica ni elimina registros anteriores.
+function offeredEquipment(id,label) {
+  if (id!=="3p1-plano") return true;
+  const key=variantKey(label);
+  return /^(?:máquina|maquina|mancuernas?)(?: |$)/.test(key) && !/\b(?:barra|multipower|smith)\b/.test(key);
+}
 function latestExercise(exercise, samePrescription = false) {
   if (!Insights.identified(exercise.variant)) return null;
   for (const session of referenceHistory(exercise.id).slice().sort((a,b)=>Date.parse(b.finishedAt)-Date.parse(a.finishedAt))) {
@@ -565,7 +572,7 @@ function renderDay() {
       const set = ex.workingSets[0];
       return `<article class="panel"><span class="day-number">${String(i+1).padStart(2,"0")}</span><h3>${ex.name}</h3>
         <p class="muted small">${prescribedSets(ex).length} × ${set.minReps}–${set.maxReps}${ex.perLeg ? " por pierna" : ""} · RIR ${set.targetRir}<br>
-        Aproximaciones: ${programWarmups(ex).length}<br>Descanso: ${ex.restSeconds}${ex.restMax ? "–" + ex.restMax : ""} s</p>${dayPreview(ex,day)}</article>`;
+        Aproximaciones: ${programWarmups(ex).length}<br>Descanso: ${ex.restSeconds}${ex.restMax ? "–" + ex.restMax : ""} s${ex.id==="3p1-plano"?"<br>Variantes: máquina o mancuernas":""}</p>${dayPreview(ex,day)}</article>`;
     }).join("")}</section>`;
 }
 
@@ -595,7 +602,8 @@ function renderLastWeights(ex) {
   for (const session of referenceHistory(ex.id).slice().sort((a,b)=>Date.parse(b.finishedAt)-Date.parse(a.finishedAt))) {
     const prior = session.exercises.find(item => item.id === ex.id);
     if (!prior || exerciseStatus(prior) === "skipped") continue;
-    const matches = set => !exact || variantKey(set.variant ?? prior.variant) === selected;
+    const matches = set => exact ? variantKey(set.variant ?? prior.variant) === selected :
+      ex.id!=="3p1-plano" || !Insights.identified(set.variant??prior.variant) || offeredEquipment(ex.id,set.variant??prior.variant);
     const sets = Insights.done(prior).filter(set => matches(set) && set.weight != null &&
       String(set.weight).trim() !== "" && Number.isFinite(Number(set.weight)) && Number(set.weight) >= 0);
     if (!sets.length) continue;
@@ -643,11 +651,11 @@ function renderExerciseOptions(ex, index, template) {
   const used = new Set(template?.variants || []);
   for (const session of referenceHistory(ex.id)) {
     const prior = session.exercises.find(item => item.id === ex.id);
-    for (const set of prior?.workingSets || []) if (set.variant) used.add(set.variant);
+    for (const set of prior?.workingSets || []) if (set.variant && offeredEquipment(ex.id,set.variant)) used.add(set.variant);
   }
   const seconds = (field, label, value) => `<label>${label}<input data-option="${field}" type="number" inputmode="numeric" min="1" step="1" value="${Number(value)}"></label>`;
   return `${quickEquipment(ex,index,template)}<details class="exercise-options"><summary>Variante y descansos · ${escapeHtml(ex.variant || "sin identificar")}</summary>
-    <label>Variante o máquina<input type="text" maxlength="80" data-option="variant" list="variants-${index}" placeholder="Ej. máquina 2" value="${escapeHtml(ex.variant)}"></label>
+    <label>Variante o máquina<input type="text" maxlength="80" data-option="variant" list="variants-${index}" placeholder="${ex.id==="3p1-plano"?"Máquina 2 o Mancuernas":"Ej. máquina 2"}" value="${escapeHtml(ex.variant)}"></label>
     <datalist id="variants-${index}">${[...used].map(v => `<option value="${escapeHtml(v)}"></option>`).join("")}</datalist>
     <p class="muted small">El equipo habitual se propone automáticamente. Los cambios se aplican a las series aún vacías de esta sesión.</p>
     <div class="set-inputs">${seconds("restSeconds", "Entre series (s)", ex.restSeconds)}${seconds("transitionRestSeconds", "Al siguiente (s)", ex.transitionRestSeconds)}</div>
@@ -670,13 +678,25 @@ function saveExerciseOptions(button) {
     notify("Introduce descansos en segundos enteros mayores que cero");
     return;
   }
-  selectEquipment(ex,container.querySelector('[data-option="variant"]').value.trim().slice(0,80));
+  const label=container.querySelector('[data-option="variant"]').value.trim().slice(0,80);
+  if (label && label!==ex.variant && !offeredEquipment(ex.id,label)) {
+    notify("Press plano: elige Mancuernas o indica la máquina concreta (p. ej. Máquina 2).");
+    return;
+  }
+  selectEquipment(ex,label);
   for (const input of rests) {
     const key = input.dataset.option;
     if (key.startsWith("warmup-")) ex.warmupSets[Number(key.slice(7))].restSeconds = Number(input.value);
     else ex[key] = Number(input.value);
   }
-  if (persist()) { renderSession(); notify("Opciones de la sesión guardadas"); }
+  if (persist()) {
+    renderSession();
+    if (ex.id==="3p1-plano") {
+      const card=main.querySelector('.exercise-card[data-exercise="'+Number(button.dataset.exercise)+'"]');
+      if (card) card.open=true;
+    }
+    notify("Opciones de la sesión guardadas");
+  }
 }
 
 function renderWarmupBlock(exercise, exIndex, programExercise, current) {

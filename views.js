@@ -31,7 +31,7 @@ function recentEquipment(id) {
       for (const set of Insights.done(ex).reverse()) {
         const label=String(set.variant??ex.variant??"").trim(), key=Insights.variant(label);
         const date=Insights.dateKey(set.completedAt)||Insights.sessionDate(s);
-        if (!Insights.identified(label)||label.length>80||!date||date>Insights.dateKey()) continue;
+        if (!Insights.identified(label)||!offeredEquipment(id,label)||label.length>80||!date||date>Insights.dateKey()) continue;
         if (!found.has(key)) found.set(key,{label,dates:new Set(),latest:""});
         const item=found.get(key);item.dates.add(date);
         if(date>=item.latest){item.latest=date;item.label=label;}
@@ -43,6 +43,12 @@ function recentEquipment(id) {
 function quickEquipment(ex,index,template) {
   if (Insights.identified(ex.variant) || !template || ex.status==="completed") return "";
   const labels=recentEquipment(ex.id);
+  if(ex.id==="3p1-plano") {
+    // Máquina sin número abre las opciones para identificarla; no mezcla su historial.
+    for (const label of ["Máquina","Mancuernas"]) if (!labels.some(item=>Insights.variant(item)===Insights.variant(label))) labels.push(label);
+    return `<div class="equipment-shortcuts"><span>Press plano · máquina o mancuernas</span>${labels.map(label=>
+      `<button type="button" class="button secondary" data-action="pick-equipment" data-exercise="${index}" data-equipment="${escapeHtml(label)}">${escapeHtml(label)}</button>`).join("")}</div>`;
+  }
   for (const label of template.variants||[]) {
     if (Insights.identified(label) && !labels.some(item=>Insights.variant(item)===Insights.variant(label))) labels.push(label);
   }
@@ -268,7 +274,18 @@ function featureClick(button) {
     if (!ex || ex.status==="skipped" || ex.status==="completed") return true;
     if (action==="pick-equipment") {
       const label=button.dataset.equipment;
-      if (!Insights.identified(label) || label.length>80 || Insights.identified(ex.variant)) return true;
+      if (!offeredEquipment(ex.id,label) || label.length>80 || Insights.identified(ex.variant)) return true;
+      if(ex.id==="3p1-plano" && label==="Máquina") {
+        const options=button.closest(".exercise-card")?.querySelector(".exercise-options");
+        if(options) {
+          options.open=true;
+          const input=options.querySelector('[data-option="variant"]');
+          input.value="Máquina";input.focus();
+          notify("Indica qué máquina usas, por ejemplo Máquina 2.");
+        }
+        return true;
+      }
+      if (!Insights.identified(label)) return true;
       const next=structuredClone(active);
       selectEquipment(next.exercises[index],label);
       if (!replaceFeatureState({...state,activeSession:next})) return true;

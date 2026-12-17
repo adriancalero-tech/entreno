@@ -752,8 +752,15 @@ check("Fallo de cuota en seguimiento permite continuar registrando la sesión",(
   assert.equal(api.completedSetCount(api.storage.load().activeSession),1);
   api.stopTimer(false);
 });
-check("Identidad completa del programa 3+1 y precaché de la versión",()=>{
-  assert.equal(createHash("sha256").update(JSON.stringify(api.currentProgram)).digest("hex"),"c45cbc7146846518db5fc2d3dffe221e7402dec2fae2a4e9bef22eb9339a1434");
+check("Identidad completa del programa 3+1 salvo las variantes autorizadas del press plano y precaché",()=>{
+  const baseline=structuredClone(api.currentProgram);
+  const flat=baseline.days.flatMap(day=>day.exercises).filter(ex=>ex.id==="3p1-plano");
+  assert.equal(flat.length,2);
+  for (const ex of flat) {
+    assert.deepEqual(Array.from(ex.variants),["Máquina","Mancuernas"]);
+    ex.variants=["Barra","Máquina","Mancuernas"];
+  }
+  assert.equal(createHash("sha256").update(JSON.stringify(baseline)).digest("hex"),"c45cbc7146846518db5fc2d3dffe221e7402dec2fae2a4e9bef22eb9339a1434");
   const contents=file=>readFileSync(new URL(file,import.meta.url),"utf8");
   const urls=Array.from(contents("index.html").matchAll(/(?:src|href)="([^"]+\?v=[^"]+)"/g),m=>m[1]);
   const sw=contents("sw.js");

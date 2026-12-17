@@ -9,14 +9,14 @@ const { chromium } = await import(entry ? pathToFileURL(entry).href : "playwrigh
 const files = new Map([["/", ["index.html","text/html"]], ["/app.js", ["app.js","text/javascript"]], ["/styles.css", ["styles.css","text/css"]]]);
 files.set("/index.html",files.get("/"));
 for (const file of ["insights.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
-let revision="6.1";
+let revision="6.2";
 const server = createServer(async (req, res) => {
   if(req.url==="/probe"){res.writeHead(200,{"Content-Type":"text/html"});res.end("probe");return;}
   const file = req.url.startsWith("/entreno/") && files.get(req.url.split("?")[0].slice(8));
   if (!file) { res.writeHead(req.url === "/favicon.ico" ? 204 : 404); res.end(); return; }
   try {
     let bytes = await readFile(new URL(file[0], import.meta.url));
-    if(revision!=="6.1" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("6.1",revision);
+    if(revision!=="6.2" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("6.2",revision);
     res.writeHead(200, {"Content-Type":file[1]+"; charset=utf-8"}); res.end(bytes);
   } catch { res.writeHead(500); res.end(); }
 });
@@ -355,7 +355,7 @@ async function flexibleScenario(browser,width,height){
     await fit();
     if(width===390)await albumAndUpdate(page,context,press);
     assert.deepEqual(errors,[]);
-  } finally {revision="6.1";await context.close();}
+  } finally {revision="6.2";await context.close();}
 }
 
 async function albumAndUpdate(page,context,press) {
@@ -398,28 +398,28 @@ async function albumAndUpdate(page,context,press) {
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history),legacy.history);
   await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),old);
   await page.reload();
-  revision="6.2";
+  revision="6.3";
   await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
   await page.evaluate(async()=>{
     const r=await navigator.serviceWorker.ready;
     for(let i=0;i<100 && !r.waiting;i++) await new Promise(resolve=>setTimeout(resolve,100));
     if(!r.waiting)throw Error("La actualización no quedó en espera");
   });
-  assert.match(await page.locator("script").first().getAttribute("src"),/6\.1/);
+  assert.match(await page.locator("script").first().getAttribute("src"),/6\.2/);
   await page.close();
   const waitPage=await context.newPage();
   await waitPage.goto(new URL("/probe",origin).href);
   await waitPage.evaluate(async()=>{
     const reg=await navigator.serviceWorker.getRegistration("/entreno/");
     for(let i=0;i<100;i++) {
-      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-6.1")) && await caches.has("entreno-3p1-static-6.2"))return;
+      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-6.2")) && await caches.has("entreno-3p1-static-6.3"))return;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     throw Error("No hubo relevo de caché: "+await caches.keys());
   });
   const response=await waitPage.goto(origin);
   assert.ok(response.fromServiceWorker());
-  assert.match(await waitPage.locator("script").first().getAttribute("src"),/6\.2/);
+  assert.match(await waitPage.locator("script").first().getAttribute("src"),/6\.3/);
   assert.equal(await waitPage.evaluate(()=>localStorage.getItem("entreno.data")),old);
 }
 
@@ -435,7 +435,9 @@ async function inheritedScenario(browser,width,height) {
         workingSets:Array.from({length:3},(_,j)=>({number:j+1,minReps:6,maxReps:10,targetRir:j?"1":"2",
           actualRir:"2",completed:true,weight:"60",reps:"10",variant:"Barra"}))},
       {id:"press-plano-mancuernas",name:"Press plano con mancuernas o máquina",status:"completed",warmupSets:[],
-        workingSets:[{number:1,minReps:8,maxReps:12,targetRir:"2",actualRir:"",completed:true,weight:"27.5",reps:"10"}]}
+        workingSets:[{number:1,minReps:8,maxReps:12,targetRir:"2",actualRir:"",completed:true,weight:"27.5",reps:"10"}]},
+      {id:"press-plano-barra",name:"Press plano con barra o máquina",variant:"Barra",status:"completed",warmupSets:[],
+        workingSets:[{number:1,minReps:8,maxReps:12,targetRir:"2",actualRir:"2",completed:true,weight:"90",reps:"10",variant:"Barra"}]}
     ]}));
     const seed=JSON.stringify({schemaVersion:5,settings:{sound:false,vibration:false,upperIncrement:2.5,lowerIncrement:5},history,activeSession:null,plans:[],wellness:[]});
     const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")));
@@ -456,6 +458,22 @@ async function inheritedScenario(browser,width,height) {
     assert.equal(await set.locator('[data-field=weight]').inputValue(),"");
     await ex.locator('[data-action=accept-load]').click();
     assert.equal(await set.locator('[data-field=weight]').inputValue(),"60");
+    const flat=page.locator('.exercise-card[data-exercise="2"]');
+    await flat.locator(".exercise-summary").click();
+    assert.equal(await flat.locator('[data-action="pick-equipment"][data-equipment="Barra"]').count(),0);
+    await flat.locator('[data-action="pick-equipment"][data-equipment="Máquina"]').click();
+    const option=flat.locator('[data-option="variant"]');
+    assert.equal(await option.inputValue(),"Máquina");
+    await option.fill("Máquina 2");
+    await flat.getByRole("button",{name:"APLICAR A ESTA SESIÓN"}).click();
+    assert.equal((await state()).activeSession.exercises[2].variant,"Máquina 2");
+    await flat.locator(".exercise-options summary").click();
+    await option.fill("Barra");
+    await flat.getByRole("button",{name:"APLICAR A ESTA SESIÓN"}).click();
+    assert.equal((await state()).activeSession.exercises[2].variant,"Máquina 2");
+    await option.fill("Mancuernas");
+    await flat.getByRole("button",{name:"APLICAR A ESTA SESIÓN"}).click();
+    assert.equal((await state()).activeSession.exercises[2].variant,"Mancuernas");
     await press("PAUSAR ENTRENAMIENTO");await page.reload();await press("REANUDAR SESIÓN");
     assert.equal(await set.locator('[data-field=weight]').inputValue(),"60");
     const current=await state();
