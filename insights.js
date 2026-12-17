@@ -114,7 +114,8 @@ const Insights = (() => {
         const end=Date.parse(s.finishedAt);
         if ((rows.length || includeIncomplete && sets.length) && Number.isFinite(end)) {
           const at=sets.reduce((latest,set)=>{const t=Date.parse(set.completedAt);return Math.max(latest,Number.isFinite(t)&&t<=end?t:end);},-Infinity);
-          out.push({date:dateKey(at),at,rows,ex,linked:sets.some(t=>t.linked===true),full:rows.length===ex.workingSets.length});
+          out.push({date:dateKey(at),at,rows,ex,linked:sets.some(t=>t.linked===true),
+            automatic:sets.some(t=>typeof t.autoSource==="string"),full:rows.length===ex.workingSets.length});
         }
       }
     }
@@ -184,6 +185,20 @@ const Insights = (() => {
     const linked=from && evidence.slice(evidence.indexOf(from)).some(p=>p.linked);
     const blocked=skipped || linked || bridge?.some(p=>!compatible(p));
     const plan=decide(ex,blocked || !last ? evidence : matching,settings,well,today,overlap);
+    const latest=evidence.at(-1);
+    // Las referencias heredadas válidas que no tienen la misma prescripción
+    // pueden orientar la primera carga, nunca autorizar una subida.
+    if ((!last||blocked) && (!last||last.rows.every((r,i)=>!tooHard(r,ex.workingSets[i]))) &&
+        !plan.targets && latest?.rows.length && (latest.automatic||latest.linked) &&
+        !samePlan(latest,ex) && !caution(well,ex.group==="lower") && days(latest.date,today)<=21 &&
+        latest.rows.every(r=>r.weight>0 && r.weight===latest.rows[0].weight &&
+          ex.workingSets.every(t=>r.reps>=t.minReps && !effortMiss(r,t)))) {
+      // Si cambia el número de series no inferir resultados para posiciones que faltan:
+      // una carga uniforme y el extremo inferior del rango son solo una referencia.
+      const targets=flatTargets(ex,latest.rows[0].weight);
+      return {...plan,kind:"hold",weight:targets[0].weight,targets,
+        text:"Referencia recuperada del "+latest.date+". Otra prescripción o trabajo parcial; conserva la carga si se ajusta al RIR de hoy, sin aumentar. "+(overlap?"Hay menos de 48 h de recuperación. ":"")};
+    }
     if (blocked && (plan.kind==="raise"||plan.kind==="reps")) {
       const targets=last.rows.map((r,i)=>({weight:r.weight,reps:withinRange(r.reps,ex.workingSets[i])}));
       return {...plan,kind:"hold",weight:targets[0].weight,targets,
@@ -228,6 +243,7 @@ const Insights = (() => {
       return hold("Usaste distintos pesos. Repite la referencia de cada serie sin subir.",{...bits,targets});
     }
     const base={...bits,weight,targets};
+    if (last.automatic) base.automatic=true;
     if (last.linked && !hard(last)) return hold("Peso vinculado: solo referencia. Registra el equipo en las próximas sesiones para progresar.",base);
     if (hard(last) && paired && hard(previous)) {
       const lower=shifted(weight,step,-1);

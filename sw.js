@@ -1,6 +1,6 @@
 "use strict";
 
-const version="6.0";
+const version="6.1";
 const prefix="entreno-3p1-static-";
 const nameForCache=prefix+version;
 const absolute=file=>new URL(file,self.registration.scope).href;

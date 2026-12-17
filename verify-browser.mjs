@@ -9,14 +9,14 @@ const { chromium } = await import(entry ? pathToFileURL(entry).href : "playwrigh
 const files = new Map([["/", ["index.html","text/html"]], ["/app.js", ["app.js","text/javascript"]], ["/styles.css", ["styles.css","text/css"]]]);
 files.set("/index.html",files.get("/"));
 for (const file of ["insights.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
-let revision="6.0";
+let revision="6.1";
 const server = createServer(async (req, res) => {
   if(req.url==="/probe"){res.writeHead(200,{"Content-Type":"text/html"});res.end("probe");return;}
   const file = req.url.startsWith("/entreno/") && files.get(req.url.split("?")[0].slice(8));
   if (!file) { res.writeHead(req.url === "/favicon.ico" ? 204 : 404); res.end(); return; }
   try {
     let bytes = await readFile(new URL(file[0], import.meta.url));
-    if(revision!=="6.0" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("6.0",revision);
+    if(revision!=="6.1" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("6.1",revision);
     res.writeHead(200, {"Content-Type":file[1]+"; charset=utf-8"}); res.end(bytes);
   } catch { res.writeHead(500); res.end(); }
 });
@@ -355,7 +355,7 @@ async function flexibleScenario(browser,width,height){
     await fit();
     if(width===390)await albumAndUpdate(page,context,press);
     assert.deepEqual(errors,[]);
-  } finally {revision="6.0";await context.close();}
+  } finally {revision="6.1";await context.close();}
 }
 
 async function albumAndUpdate(page,context,press) {
@@ -380,42 +380,89 @@ async function albumAndUpdate(page,context,press) {
   const squat=legacy.history[0].exercises[0];
   squat.variant="";
   for(const set of squat.workingSets)delete set.variant;
+  const second=structuredClone(legacy.history[0]);
+  second.id="second-unknown";
+  second.startedAt="2026-03-01T10:00:00Z";second.finishedAt="2026-03-01T11:00:00Z";
+  legacy.history.push(second);
   await page.evaluate(data=>localStorage.setItem("entreno.data",JSON.stringify(data)),legacy);
   await page.reload();await press("Evolución");
   await page.locator(".mappings summary").click();
   await page.locator("[data-label]").fill("Barra libre");
-  await press("Confirmar asociación");await press("CONFIRMAR");
+  await press("Confirmar grupo completo");await press("CONFIRMAR");
   const linked=await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")));
   assert.deepEqual(linked.history,legacy.history);
-  assert.equal(linked.settings.loadLinks.length,1);
+  assert.equal(linked.settings.loadLinks.length,2);
   assert.equal(await page.locator("[data-feature=variant]").inputValue(),"barra libre");
-  await press("Desvincular");await press("CONFIRMAR");
+  await press("Desvincular grupo");await press("CONFIRMAR");
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).settings.loadLinks),[]);
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history),legacy.history);
   await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),old);
   await page.reload();
-  revision="6.1";
+  revision="6.2";
   await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
   await page.evaluate(async()=>{
     const r=await navigator.serviceWorker.ready;
     for(let i=0;i<100 && !r.waiting;i++) await new Promise(resolve=>setTimeout(resolve,100));
     if(!r.waiting)throw Error("La actualización no quedó en espera");
   });
-  assert.match(await page.locator("script").first().getAttribute("src"),/6\.0/);
+  assert.match(await page.locator("script").first().getAttribute("src"),/6\.1/);
   await page.close();
   const waitPage=await context.newPage();
   await waitPage.goto(new URL("/probe",origin).href);
   await waitPage.evaluate(async()=>{
     const reg=await navigator.serviceWorker.getRegistration("/entreno/");
     for(let i=0;i<100;i++) {
-      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-6.0")) && await caches.has("entreno-3p1-static-6.1"))return;
+      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-6.1")) && await caches.has("entreno-3p1-static-6.2"))return;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     throw Error("No hubo relevo de caché: "+await caches.keys());
   });
   const response=await waitPage.goto(origin);
   assert.ok(response.fromServiceWorker());
-  assert.match(await waitPage.locator("script").first().getAttribute("src"),/6\.1/);
+  assert.match(await waitPage.locator("script").first().getAttribute("src"),/6\.2/);
   assert.equal(await waitPage.evaluate(()=>localStorage.getItem("entreno.data")),old);
+}
+
+async function inheritedScenario(browser,width,height) {
+  const context=await browser.newContext({viewport:{width,height},isMobile:width<600,hasTouch:width<600});
+  try {
+    const page=await context.newPage();page.setDefaultTimeout(7500);
+    const errors=[];page.on("pageerror",e=>errors.push(e.message));
+    await page.clock.setFixedTime(new Date("2026-10-24T11:00:00Z"));
+    const history=["20","15"].map((day,i)=>({id:"old-"+i,dayId:"push",dayName:"Push",
+      startedAt:"2026-10-"+day+"T09:00:00Z",finishedAt:"2026-10-"+day+"T10:00:00Z",exercises:[
+      {id:"press-inclinado",name:"Press inclinado en multipower o barra",variant:"Barra",status:"completed",warmupSets:[],
+        workingSets:Array.from({length:3},(_,j)=>({number:j+1,minReps:6,maxReps:10,targetRir:j?"1":"2",
+          actualRir:"2",completed:true,weight:"60",reps:"10",variant:"Barra"}))},
+      {id:"press-plano-mancuernas",name:"Press plano con mancuernas o máquina",status:"completed",warmupSets:[],
+        workingSets:[{number:1,minReps:8,maxReps:12,targetRir:"2",actualRir:"",completed:true,weight:"27.5",reps:"10"}]}
+    ]}));
+    const seed=JSON.stringify({schemaVersion:5,settings:{sound:false,vibration:false,upperIncrement:2.5,lowerIncrement:5},history,activeSession:null,plans:[],wellness:[]});
+    const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")));
+    const press=label=>page.getByRole("button",{name:label,exact:true}).click();
+    await page.goto(origin);
+    await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),seed);
+    await page.reload();
+    assert.equal(await page.evaluate(()=>localStorage.getItem("entreno.data")),seed);
+    await press("VER ENTRENAMIENTO A");
+    assert.match(await page.locator(".day-goal").first().innerText(),/60 kg × 6.*Barra/);
+    assert.match(await page.locator(".uncertain summary").first().innerText(),/27\.5 kg/);
+    await press("COMENZAR ENTRENAMIENTO");
+    const ex=page.locator(".exercise-card").first();
+    assert.match(await ex.locator(".coach").innerText(),/Si repites Barra:.*60 kg/);
+    await ex.locator('[data-action="pick-equipment"][data-equipment="Barra"]').click();
+    assert.match(await ex.locator(".last-session").first().innerText(),/60 kg × 10.*recuperada automáticamente/);
+    const set=ex.locator(".set-card").first();
+    assert.equal(await set.locator('[data-field=weight]').inputValue(),"");
+    await ex.locator('[data-action=accept-load]').click();
+    assert.equal(await set.locator('[data-field=weight]').inputValue(),"60");
+    await press("PAUSAR ENTRENAMIENTO");await page.reload();await press("REANUDAR SESIÓN");
+    assert.equal(await set.locator('[data-field=weight]').inputValue(),"60");
+    const current=await state();
+    assert.deepEqual(current.history,history);assert.equal(current.settings.loadLinks,undefined);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+  } finally {await context.close();}
 }
 
 try {
@@ -429,6 +476,7 @@ try {
         if (!onlyPlanning) await scenario(browser,width,height);
         await planningScenario(browser,width,height);
         if (!onlyPlanning) await adaptiveScenario(browser,width,height);
+        if (!onlyPlanning) await inheritedScenario(browser,width,height);
         console.log(`✓ ${channel} ${browser.version()}, ${width}×${height} · ${onlyPlanning ? "planificación" : "sesión, ciclo y experiencia adaptativa"}`);
       }
     } finally { await browser.close(); }

@@ -73,7 +73,7 @@ let source = ["insights.js","progress.js","album.js","views.js","app.js"].map(fi
 source = source.replace(/\nrender\(\);\s*$/, "");
 source += `
 globalThis.api = {
-  referenceHistory,weeklyReport,weeklyWeights,plates,changeArchive,checkedSettings,resetCurrent,archivePanel,
+  referenceHistory,uncertainReferences,linkOptions,groupLinks,recentEquipment,weeklyReport,weeklyWeights,plates,changeArchive,checkedSettings,resetCurrent,archivePanel,
   workoutProgram: legacyProgram, currentProgram: workoutProgram, Insights, defaults, storage, normalizeSession, createSession, progression,
   completedSetCount, totalSetCount, programWarmups, renderHistoryExercise, renderExercise, suggestedWarmupWeight,
   toggleWarmup, skipWarmup, recoverWarmup, toggleSet, skipExercise, recoverExercise,

@@ -1,13 +1,13 @@
 "use strict";
 
-// Identidades candidatas, no equivalencias automáticas. Nunca transferir un rumano
-// al peso muerto convencional, ni una hack a la sentadilla libre.
+// Candidatos de consulta (no todos son equivalentes). Las condiciones de equivalencia
+// automática exigen una identidad de movimiento inequívoca y equipo concreto.
 const candidates = {
   inclinado:["press-inclinado"], plano:["press-plano-barra","press-plano-mancuernas"],
   jalon:["dominadas-jalon","jalon-neutro"], "remo-apoyado":["remo-pecho"],
   laterales:["elevaciones-laterales","elevaciones-laterales-polea"], predicador:["curl-predicador"],
   "triceps-cabeza":["extension-triceps-cabeza"], "extension-triceps":["extension-triceps-polea","jalon-triceps"],
-  "curl-tumbado":["curl-femoral-a"], prensa:["prensa","prensa-pies-altos"],
+  "curl-tumbado":["curl-femoral-a"], prensa:["prensa","prensa-pies-altos"], sentadilla:["hack-squat"],
   "extension-cuadriceps":["extension-cuadriceps"], abdominales:["abdominal"],
   gemelos:["gemelo-a","gemelo-b"], bulgara:["sentadilla-bulgara"],
   reverse:["pajaros"], "press-hombro":["press-hombro"], "curl-biceps":["curl-cable"]
@@ -16,6 +16,41 @@ const metrics = {kg:"Peso (kg)",waist:"Cintura (cm)",arm:"Brazo (cm)",chest:"Pec
 const linkKey=l=>JSON.stringify([l.session,l.source,l.equipment]);
 const isCandidate=(source,target)=>source===target || target.startsWith("3p1-") &&
   (candidates[target.slice(4)]||[]).includes(source);
+const targetFor=source=>workoutProgram.days.flatMap(d=>d.exercises).find(t=>isCandidate(source,t.id));
+// A label can also establish that a proposed association would be unsafe.
+function incompatibleEquipment(ex,label) {
+  const key=Insights.variant(label);
+  return ex.id==="hack-squat" && /hack|multipower|smith|guiad|máquina|maquina/.test(key) ||
+    ex.id==="curl-femoral-a" && /sentad[oa]/.test(key) ||
+    ex.id==="dominadas-jalon" && (ex.warmupVariantId==="dominadas" || /dominada/.test(key));
+}
+function automaticEquivalent(ex,label) {
+  const key=Insights.variant(label);
+  if (!Insights.identified(key) || key.length>80 || incompatibleEquipment(ex,key)) return false;
+  const bar=/^barra(?: |$)/.test(key) && !/smith|guiad|multipower|máquina|maquina/.test(key);
+  const db=/^mancuernas?(?: |$)/.test(key);
+  const machine=/^(?:máquina|maquina|multipower|smith|polea|cable) .+/.test(key);
+  switch(ex.id) {
+    case "press-inclinado": return bar||machine;
+    case "press-plano-barra": return bar||machine;
+    case "press-plano-mancuernas": return db||machine;
+    case "press-hombro": return db||machine;
+    case "dominadas-jalon": return /jal[oó]n/.test(key) && /(?:máquina|maquina|polea|simetr|[0-9])/.test(key) && !/unilateral|alternativ|neutr/.test(key);
+    case "remo-pecho": return /(?:pecho apoyado|apoyo de pecho)/.test(key);
+    case "pajaros": return /reverse|pec deck/.test(key);
+    case "curl-femoral-a": return /tumbad[oa]/.test(key) && !/sentad[oa]/.test(key);
+    case "hack-squat": return key==="barra libre";
+    case "prensa-pies-altos": return false;
+    case "jalon-neutro": return false; // agarre diferente o no especificado
+    case "elevaciones-laterales-polea": case "elevaciones-laterales": return db||machine;
+    case "sentadilla-bulgara": return db||bar||machine;
+    case "curl-predicador": case "extension-triceps-cabeza": case "extension-triceps-polea":
+    case "jalon-triceps": case "curl-cable": case "prensa": case "extension-cuadriceps":
+    case "abdominal": case "gemelo-a": case "gemelo-b":
+      return true; // mismo movimiento, solo con equipo explícito
+    default:return false;
+  }
+}
 const record=v=>v && typeof v==="object" && !Array.isArray(v);
 const metricValue=v=>Number.isFinite(v) && v>0 && v<=1000;
 function validateTracking(settings) {
@@ -91,30 +126,86 @@ function backupStatus() {
 }
 
 // Proyección efímera para referencias. No cambia la fuente ni su identidad en el historial.
-function referenceHistory() {
-  const links=state.settings.loadLinks;
-  if (!links?.length) return state.history;
+function referenceHistory(id) {
+  if (id && !id.startsWith("3p1-")) return state.history;
+  const links=state.settings.loadLinks||[];
   const lookup=new Map(links.map(l=>[linkKey(l),l]));
+  const definitions=new Map();
   return state.history.map(s=>{
     const exercises=s.exercises.map(ex=>{
-      if (!Insights.done(ex).length) return ex;
-      let target;
+      if (!definitions.has(ex.id)) definitions.set(ex.id,targetFor(ex.id));
+      const def=definitions.get(ex.id);
+      if (!def || id && def.id!==id || !s.finishedAt) return ex;
+      let changed=false;
       const workingSets=ex.workingSets.map(set=>{
         const equipment=Insights.variant(set.variant??ex.variant);
         const l=lookup.get(linkKey({session:s.id,source:ex.id,equipment}));
-        if (!set.completed || !l || !isCandidate(ex.id,l.target) ||
-            ex.id===l.target && Insights.identified(equipment)) return set;
-        target=l.target;
-        return {...set,variant:l.label,linked:true};
+        if (!set.completed && untouched(set) || incompatibleEquipment(ex,equipment)) return set;
+        if (l && l.target===def.id && !incompatibleEquipment(ex,l.label) && !(ex.id===l.target && Insights.identified(equipment))) {
+          changed=true;
+          return {...set,variant:l.label,linked:true};
+        }
+        if (ex.id!==def.id && automaticEquivalent(ex,equipment)) {
+          changed=true;
+          return {...set,variant:String(set.variant??ex.variant).trim(),autoSource:ex.id};
+        }
+        // Solo una variante fija explícita de la plantilla; no se atribuye una máquina genérica.
+        if (ex.id===def.id && !equipment && def.variants?.length===1 && Insights.identified(def.variants[0])) {
+          changed=true;
+          return {...set,variant:def.variants[0],linked:true,inferredEquipment:true};
+        }
+        return set;
       });
-      if (!target) return ex;
-      if (target===ex.id) return {...ex,workingSets};
+      if (!changed) return ex;
+      if (def.id===ex.id) return {...ex,workingSets};
       // Una variante antigua sin confirmar nunca hereda el equipo de otra.
-      return {...ex,id:target,warmupSets:[],workingSets:workingSets.map((set,i)=>
+      return {...ex,id:def.id,name:def.name,warmupSets:[],workingSets:workingSets.map((set,i)=>
         set===ex.workingSets[i]?{...set,variant:""}:set)};
     });
     return {...s,exercises};
   });
+}
+// No se convierte en evidencia: todos los candidatos dudosos siguen disponibles en una lista
+// histórica separada. No se asigna un equipo en el almacenamiento.
+function uncertainReferences(id) {
+  if (!id.startsWith("3p1-")) return [];
+  const projected=new Map(referenceHistory(id).map(s=>[s.id,s]));
+  const rows=[];
+  for (const s of state.history) {
+    const date=Insights.sessionDate(s);
+    if (!s.finishedAt || !date || date>Insights.dateKey()) continue;
+    for (const [i,ex] of s.exercises.entries()) {
+      if (!isCandidate(ex.id,id)) continue;
+      const view=projected.get(s.id).exercises[i];
+      const groups=new Map();
+      for (const [j,set] of ex.workingSets.entries()) {
+        if (ex.status==="skipped" || set.completed!==true || set.weight==null ||
+            String(set.weight).trim()==="" || !Number.isFinite(Number(set.weight)) || Number(set.weight)<0) continue;
+        const label=Insights.variant(set.variant??ex.variant), projectedSet=view.workingSets[j];
+        if (view.id===id && Insights.identified(projectedSet.variant??view.variant)) continue;
+        if (!groups.has(label)) groups.set(label,[]);
+        groups.get(label).push(String(set.weight)+" kg × "+repText(set));
+      }
+      for(const [label,sets] of groups) rows.push({date,source:ex.id,name:ex.name,label,sets,at:Date.parse(s.finishedAt)});
+    }
+  }
+  const found=new Map();
+  for(const r of rows.sort((a,b)=>b.at-a.at)) {
+    const key=JSON.stringify([r.source,r.label]);
+    if(!found.has(key))found.set(key,r);
+  }
+  return [...found.values()];
+}
+function uncertainPanel(id) {
+  const refs=uncertainReferences(id);
+  if(!refs.length)return "";
+  const canLink=linkOptions(id).some(o=>o.link.target===id && o.canAssign);
+  return `<details class="last-session uncertain"><summary>Historial sin comparar · ${escapeHtml(refs[0].sets[0])} · ${refs.length} grupos</summary>
+    <p><b>Última referencia: ${escapeHtml(refs[0].sets.join(" · "))}</b> · ${escapeHtml(refs[0].label||"equipo sin identificar")}</p>
+    <p class="small muted">Se recuperaron automáticamente. Son referencias de origen, no objetivos comparables. Úsalas solo si reconoces el mismo movimiento y equipo; confirma el grupo en Evolución.</p>
+    ${refs.map(r=>`<p><b>${escapeHtml(r.name)} · ${escapeHtml(r.date)}</b><br>${escapeHtml(r.label||"Sin identificar")} · ${escapeHtml(r.sets.join(" · "))}</p>`).join("")}
+    ${canLink?`<button class="button secondary" data-action="open-mappings" data-target="${escapeHtml(id)}">Confirmar equipos por grupos</button>`:""}
+    </details>`;
 }
 function trendText(t) {
   if (!t?.n) return "";
@@ -142,7 +233,13 @@ function priorWeight(ex,i) {
   if (!Insights.identified(ex.variant)) return null;
   const previous=ex.workingSets.slice(0,i).reverse().find(s=>s.completed && Insights.variant(s.variant??ex.variant)===Insights.variant(ex.variant));
   if (previous) return Insights.row(previous,ex)?.weight;
-  return Insights.exposures(referenceHistory(),ex.id,ex.variant).filter(p=>p.date<=Insights.dateKey()).at(-1)?.rows.at(-1)?.weight;
+  const recent=Insights.exposures(referenceHistory(ex.id),ex.id,ex.variant).filter(p=>p.date<=Insights.dateKey()).at(-1);
+  if (recent?.linked||recent?.automatic) {
+    const goal=progression(ex).targets?.[i];
+    if (!goal || goal.weight>recent.rows.at(-1).weight) return null;
+    return goal.weight;
+  }
+  return recent?.rows.at(-1)?.weight;
 }
 function adjustEntry(button) {
   const group=button.closest(".fast"), i=Number(group.dataset.row);
@@ -199,15 +296,19 @@ function sessionTools(s) {
     </details></div>`;
 }
 
-function linkOptions() {
-  const options=[];
+function linkOptions(id) {
+  const grouped=new Map();
   for(const s of state.history) for(const ex of s.exercises) {
-    const target=workoutProgram.days.flatMap(d=>d.exercises).find(t=>isCandidate(ex.id,t.id));
-    if(!target) continue;
+    const target=targetFor(ex.id);
+    if(!target || id && target.id!==id || !s.finishedAt) continue;
     const groups=new Map();
     for(const set of Insights.done(ex)) {
       const equipment=Insights.variant(set.variant??ex.variant);
       if (ex.id===target.id && Insights.identified(equipment)) continue;
+      if (incompatibleEquipment(ex,equipment) &&
+          !state.settings.loadLinks?.some(l=>l.session===s.id && l.source===ex.id && l.equipment===equipment)) continue;
+      if (ex.id!==target.id && automaticEquivalent(ex,equipment) &&
+          !state.settings.loadLinks?.some(l=>l.session===s.id && l.source===ex.id && l.equipment===equipment)) continue;
       if (!groups.has(equipment)) groups.set(equipment,[]);
       if (set.weight!=null && String(set.weight).trim()) groups.get(equipment).push(set.weight);
     }
@@ -215,35 +316,56 @@ function linkOptions() {
       if(!weights.length) continue;
       const link={session:s.id,source:ex.id,equipment,target:target.id};
       const current=state.settings.loadLinks?.find(l=>linkKey(l)===linkKey(link));
-      options.push({link,current,text:Insights.sessionDate(s)+" · "+ex.name+" · "+(equipment||"Sin identificar")+" · "+weights.join("/")+" kg → "+target.name});
+      const key=JSON.stringify([link.source,equipment,link.target]);
+      if (!grouped.has(key)) grouped.set(key,{link,items:[],name:ex.name,targetName:target.name,latest:"",weights:[],canAssign:true});
+      const g=grouped.get(key);
+      if (incompatibleEquipment(ex,equipment)) g.canAssign=false;
+      if (!g.items.some(i=>linkKey(i.link)===linkKey(link))) g.items.push({link,current});
+      const date=Insights.sessionDate(s);
+      if(date>=g.latest) {g.latest=date;g.weights=weights;}
     }
   }
-  return options;
+  return [...grouped.values()].map(g=>{
+    const confirmed=g.items.filter(i=>i.current);
+    const labels=[...new Set(confirmed.map(i=>i.current.label))];
+    return {...g,confirmed:confirmed.length,label:labels.length===1?labels[0]:"",
+      text:g.name+" · "+(g.link.equipment||"Sin identificar")+" → "+g.targetName+
+        " · "+g.items.length+" registros · Última: "+g.latest+" · "+g.weights.join("/")+" kg"};
+  });
 }
 function linkPanel() {
   const options=linkOptions();
-  return `<details class="panel mappings"><summary>Recuperar pesos anteriores · ${options.length}</summary>
-    <p class="small muted">Selecciona un registro y confirma solo si el ejercicio y el equipo eran los mismos. El original no cambia. Sin RIR o con series distintas, los kilos sirven como referencia.</p>
-    ${options.length?`<label>Registro anterior<select data-source>${options.map((o,i)=>opt(String(i),o.text+(o.current?" ✓ "+o.current.label:""),"0")).join("")}</select></label>
+  return `<details class="panel mappings"><summary>Recuperar pesos anteriores · ${options.length} grupos</summary>
+    <p class="small muted">Los pesos de ejercicios y equipos equivalentes se reconocen automáticamente. Solo se listan grupos que pueden necesitar confirmación. Confirma únicamente si todos los registros del grupo corresponden al mismo movimiento y equipo; el historial no cambia. Las asociaciones manuales son referencias, no autorizan subidas.</p>
+    ${options.length?`<label>Grupo de registros<select data-source>${options.map((o,i)=>opt(String(i),o.text+(o.confirmed?" · "+o.confirmed+" vinculados":""),"0")).join("")}</select></label>
     <p data-source-title>${escapeHtml(options[0].text)}</p>
-    <label>Equipo exacto actual<input maxlength="80" data-label placeholder="Ej. Barra o Máquina 2" value="${escapeHtml(options[0].current?.label||"")}"></label>
-    <button class="button" data-action="link">Confirmar asociación</button>
-    <button class="button secondary" data-action="unlink">Desvincular</button>`:"No hay referencias pendientes de identificar."}</details>`;
+    <label>Equipo exacto actual<input maxlength="80" data-label placeholder="Ej. Barra o Máquina 2" value="${escapeHtml(options[0].label)}"></label>
+    <button class="button" data-action="link">Confirmar grupo completo</button>
+    <button class="button secondary" data-action="unlink">Desvincular grupo</button>`:"No hay referencias pendientes de identificar."}</details>`;
+}
+function groupLinks(option,label,remove,existing=state.settings.loadLinks||[]) {
+  const keys=new Set(option.items.map(i=>linkKey(i.link))), lookup=new Set(existing.map(linkKey));
+  if(remove)return existing.filter(l=>!keys.has(linkKey(l)) || label && Insights.variant(l.label)!==Insights.variant(label));
+  if (!option.canAssign || incompatibleEquipment({id:option.link.source},label)) return existing;
+  return [...existing,...option.items.filter(i=>!lookup.has(linkKey(i.link))).map(i=>({...i.link,label}))];
 }
 function changeLink(panel,remove) {
   const option=linkOptions()[Number(panel.querySelector("[data-source]").value)];
   if (!option) return;
   const label=panel.querySelector("[data-label]").value.trim();
   if (!remove && !Insights.identified(label)) return notify("Indica el equipo concreto, por ejemplo Máquina 2.");
-  const loadLinks=(state.settings.loadLinks||[]).filter(l=>linkKey(l)!==linkKey(option.link));
-  if (!remove) loadLinks.push({...option.link,label});
+  if (!remove && (!option.canAssign || incompatibleEquipment({id:option.link.source},label))) return notify("No se pueden vincular movimientos o equipos distintos. Puedes retirar vínculos previos.");
+  const loadLinks=groupLinks(option,label,remove);
+  const count=remove?(state.settings.loadLinks||[]).length-loadLinks.length:loadLinks.length-(state.settings.loadLinks||[]).length;
+  if(!count)return notify(remove?"No hay asociaciones de ese equipo en el grupo.":"Ya están vinculados. Desvincula primero si necesitas cambiar el equipo.");
   const prior=state;
-  showModal(remove?"¿Desvincular?":"¿Mismo ejercicio y equipo?",option.text+(remove?"":" · "+label)+". Afecta a las referencias, no al historial.",
+  showModal(remove?"¿Desvincular grupo?":"¿Todos eran el mismo ejercicio y equipo?",option.text+" · "+count+" registros"+
+    (label?" · "+label:"")+". "+(!remove && option.confirmed?"Se conservan los vínculos anteriores. ":"")+"Solo cambia las referencias, no el historial.",
     [{label:"VOLVER"},{label:"CONFIRMAR",action:()=>{
       if (state!==prior || !checkedSettings({loadLinks})) return;
       uiStats.id=option.link.target;uiStats.variant=Insights.variant(label);
       renderEvolution(); main.querySelector(".mappings").open=true;
-      notify(remove?"Asociación eliminada":"Referencia vinculada");
+      notify(remove?"Grupo desvinculado":count+" registros vinculados");
     }}]);
 }
 function weeklyWeights(rows) {
@@ -296,7 +418,8 @@ function trackingChange(el) {
     for(const input of el.closest(".body-log").querySelectorAll("[data-metric]")) input.value=row?.[input.dataset.metric]??"";
   } else if (el.matches("[data-source]")) {
     const box=el.closest(".mappings"),opt=linkOptions()[Number(el.value)];
-    box.querySelector("[data-label]").value=opt.current?.label||"";
+    if(!opt)return;
+    box.querySelector("[data-label]").value=opt.label||"";
     box.querySelector("[data-source-title]").textContent=opt.text;
   } else if (el.matches("[data-photo],[data-album]")) void Album.handle(el);
   else return false;
@@ -306,6 +429,14 @@ function trackingAction(btn) {
   const {action,session}=btn.dataset;
   if(action==="restore-session")changeArchive(session,true);
   else if(action==="link"||action==="unlink")changeLink(btn.closest(".mappings"),action==="unlink");
+  else if(action==="open-mappings") {
+    route="evolution";uiStats.id=btn.dataset.target;render();
+    const box=main.querySelector(".mappings");
+    const options=linkOptions(), index=options.findIndex(o=>o.link.target===btn.dataset.target);
+    box.open=true;
+    if(index>=0){const input=box.querySelector("[data-source]");input.value=String(index);trackingChange(input);}
+    box.scrollIntoView({block:"start"});
+  }
   else if(action==="measure")saveBody(btn.closest(".body-log"));
   else if(action==="export-photos")void Album.handle(btn);
   else if(action==="remove-photo")showModal("¿Eliminar foto?","Se eliminará esta foto del álbum local. No se puede deshacer.",

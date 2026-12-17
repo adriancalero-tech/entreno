@@ -24,18 +24,21 @@ function wellnessForm() {
 }
 function recentEquipment(id) {
   const found=new Map();
-  for (const s of referenceHistory()) {
+  for (const s of referenceHistory(id)) {
     if (!s.finishedAt) continue;
     for (const ex of s.exercises) {
       if (ex.id!==id) continue;
       for (const set of Insights.done(ex).reverse()) {
         const label=String(set.variant??ex.variant??"").trim(), key=Insights.variant(label);
-        if (Insights.identified(label) && label.length<=80 && !found.has(key)) found.set(key,label);
-        if (found.size===3) return [...found.values()];
+        const date=Insights.dateKey(set.completedAt)||Insights.sessionDate(s);
+        if (!Insights.identified(label)||label.length>80||!date||date>Insights.dateKey()) continue;
+        if (!found.has(key)) found.set(key,{label,dates:new Set(),latest:""});
+        const item=found.get(key);item.dates.add(date);
+        if(date>=item.latest){item.latest=date;item.label=label;}
       }
     }
   }
-  return [...found.values()];
+  return [...found.values()].sort((a,b)=>b.dates.size-a.dates.size||b.latest.localeCompare(a.latest)).slice(0,3).map(x=>x.label);
 }
 function quickEquipment(ex,index,template) {
   if (Insights.identified(ex.variant) || !template || ex.status==="completed") return "";
@@ -44,7 +47,7 @@ function quickEquipment(ex,index,template) {
     if (Insights.identified(label) && !labels.some(item=>Insights.variant(item)===Insights.variant(label))) labels.push(label);
   }
   if (!labels.length) return "";
-  return `<div class="equipment-shortcuts"><span>¿Qué equipo usas hoy?</span>${labels.slice(0,3).map(label=>
+  return `<div class="equipment-shortcuts"><span>¿Qué equipo usas hoy? ${recentEquipment(ex.id).length?"Primero, tu equipo habitual.":""}</span>${labels.slice(0,3).map(label=>
     `<button type="button" class="button secondary" data-action="pick-equipment" data-exercise="${index}" data-equipment="${escapeHtml(label)}">${escapeHtml(label)}</button>`).join("")}</div>`;
 }
 function previewFor(ex,day) {
@@ -58,8 +61,8 @@ function previewFor(ex,day) {
 function dayPreview(ex,day) {
   if (state.activeSession) return "";
   const preview=previewFor(ex,day);
-  if (!preview) return "";
-  return `<p class="day-goal"><b>S1 · ${preview.goal}</b> si usas ${escapeHtml(preview.label)}<br>${escapeHtml(preview.plan.text)}</p>`;
+  if (!preview) return uncertainPanel(ex.id);
+  return `<p class="day-goal"><b>S1 · ${preview.goal}</b> si usas ${escapeHtml(preview.label)}<br>${escapeHtml(preview.plan.text)}</p>${uncertainPanel(ex.id)}`;
 }
 function homeInsights(next) {
   const today=Insights.dateKey(), from=Insights.plus(today,-6);
@@ -86,6 +89,8 @@ function suggestionCard(ex,index) {
   const key=ex.id+"|"+Insights.variant(ex.variant);
   const label={raise:"Valora subir",reps:"Suma una repetición",reduce:"Valora bajar",live:"Según tu última serie",hold:"Mantén la carga",none:"Falta una referencia"};
   const title=goal?label[s.kind]:"Orientación";
+  const equipment=!Insights.identified(ex.variant) && ex.workingSets.every(untouched)?recentEquipment(ex.id)[0]:null;
+  const conditional=equipment?progression({...ex,variant:equipment}):null;
   const action=!goal?"":untouched(set)
     ? `<button class="button full" data-action="accept-load" data-weight="${goal.weight}" data-exercise="${index}" data-set="${i}" data-equipment="${escapeHtml(ex.variant)}">Usar ${kgText(goal.weight)} en S${i+1}</button>`
     : `<button class="button full secondary" disabled>S${i+1} en edición</button>`;
@@ -95,6 +100,7 @@ function suggestionCard(ex,index) {
     <strong>${title}</strong>
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
     <p>${escapeHtml(s.text)}</p>${trendText(s.trend)}
+    ${conditional?.targets?.[i] && untouched(set)?`<p class="small"><b>Si repites ${escapeHtml(equipment)}:</b> ${kgText(conditional.targets[i].weight)} × ${conditional.targets[i].reps}. Confirma el equipo de hoy arriba.</p>`:""}
     ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}
     ${goal?`${action}<small>Solo se copia el peso en una serie vacía.</small>`:""}
     ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label><button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;

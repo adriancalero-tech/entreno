@@ -12,6 +12,87 @@ export function verifyInsights(api,check,saved) {
   }
   const base=[entry(a,0,"2026-03-26"),entry(a,0,"2026-04-02")], exercise=base[0].exercises[0];
   const rec=(hist=base,w,settings=config)=>I.suggest(exercise,hist,settings,w,today);
+  check("Reconoce automáticamente los pesos legacy, distintas prescripciones y RIR sin alterar el original",()=>{
+    const savedState=api.getState();
+    const push=api.workoutProgram.days[0];
+    const hist=[entry(push,0,"2026-03-26"),entry(push,0,"2026-04-02")];
+    const data={...api.defaults(),history:hist};
+    api.setState(data);
+    const original=JSON.stringify(data);
+    const plan=()=>rec(api.referenceHistory(exercise.id));
+    assert.equal(plan().kind,"hold");
+    assert.deepEqual(plain(plan().targets),Array(3).fill({weight:60,reps:6}));
+    assert.deepEqual(plain(api.recentEquipment(exercise.id)),["Barra"]);
+    assert.equal(api.linkOptions().length,0);
+    assert.equal(JSON.stringify(data),original);
+    // Crédito de progresión solo si las prescripciones realmente coincidían.
+    for (const s of hist) s.exercises[0].workingSets.forEach(t=>t.targetRir="2");
+    assert.equal(plan().kind,"raise");assert.equal(plan().weight,62.5);
+    hist[1].exercises[0].workingSets[0].actualRir="";
+    assert.equal(plan().kind,"hold");
+    assert.equal(rec(api.referenceHistory(exercise.id),{pain:"Articular"}).targets,undefined);
+    hist[1].exercises[0].workingSets[0].actualRir="0";
+    assert.equal(plan().targets,undefined);
+    assert.equal(rec(api.referenceHistory(exercise.id),{fatigue:"Alta"}).targets,undefined);
+    // Un último registro no comparable, aun a otro peso, no borra el aviso de esfuerzo actual.
+    const native=entry(a,0,"2026-03-30",65,6,"Barra","0");
+    const newer=entry(push,0,"2026-04-04",60,10);
+    data.history=[native,newer];
+    assert.equal(plan().targets,undefined);
+    api.setState(savedState);
+  });
+  check("Grupos sin equipo: todos los kilos visibles, confirma varias sesiones una sola vez, respetando vínculos previos",()=>{
+    const old=api.getState(), data=api.defaults(), push=api.workoutProgram.days[0];
+    data.history=[entry(push,0,"2026-04-01",50,10,"",""),entry(push,0,"2026-04-02",55,10,"",""),entry(push,0,"2026-04-03",60,10,"","")];
+    api.setState(data);
+    const before=JSON.stringify(data.history);
+    const options=api.linkOptions();assert.equal(options.length,1);assert.equal(options[0].items.length,3);
+    assert.equal(api.uncertainReferences(exercise.id)[0].sets[0],"60 kg × 10");
+    assert.equal(rec(api.referenceHistory(exercise.id)).kind,"none");
+    const one={...options[0].items[0].link,label:"Máquina 10"};
+    data.settings.loadLinks=[one];
+    const newLinks=api.groupLinks(api.linkOptions()[0],"Barra",false);
+    assert.equal(newLinks.length,3);assert.equal(newLinks[0].label,"Máquina 10");
+    data.settings.loadLinks=newLinks;
+    assert.equal(I.exposures(api.referenceHistory(exercise.id),exercise.id,"Máquina 10").length,1);
+    assert.equal(I.exposures(api.referenceHistory(exercise.id),exercise.id,"Barra").length,2);
+    assert.equal(rec(api.referenceHistory(exercise.id)).kind,"hold");
+    const remaining=api.groupLinks(api.linkOptions()[0],"Barra",true);
+    assert.deepEqual(plain(remaining),[plain(one)]);
+    assert.equal(JSON.stringify(data.history),before);
+    assert.equal(JSON.stringify(api.storage.import(api.storage.export(data)).history),before);
+    api.setState(old);
+  });
+  check("No atribuir hack, dominadas, curl sentado, rumano ni máquinas genéricas a otra variante",()=>{
+    const old=api.getState(), legacy=api.workoutProgram.days;
+    const incompatible=[
+      [entry(legacy[2],0,"2026-04-01",100,8,"Hack squat"),b.exercises[0],"Barra libre"],
+      [entry(legacy[1],0,"2026-04-01",50,8,"Dominadas"),a.exercises[1],"Máquina 2"],
+      [entry(legacy[2],3,"2026-04-01",50,12,"Curl sentado máquina 1"),b.exercises[1],"Curl tumbado máquina 1"],
+      [entry(legacy[4],0,"2026-04-01",100,8,"Barra"),c.exercises[0],"Barra desde el suelo"],
+      [entry(legacy[0],0,"2026-04-01",90,10,"Máquina"),a.exercises[0],"Máquina 1"]
+    ];
+    for (const [s,target,v] of incompatible) {
+      api.setState({...api.defaults(),history:[s]});
+      const pr=I.suggest({...target,variant:v},api.referenceHistory(target.id),config,{},today);
+      assert.equal(pr.kind,"none");
+      if(s.exercises[0].id!=="peso-muerto-rumano")assert.ok(api.uncertainReferences(target.id).length>0);
+    }
+    api.setState(old);
+  });
+  check("Identifica equipo habitual por días, muestra el fijo inferido sin permitir subida y respeta máquinas separadas",()=>{
+    const old=api.getState();
+    const hist=[entry(a,0,"2026-04-03",80,10,"Máquina 77"),entry(a,0,"2026-04-01",45,10,"Máquina 2"),
+      entry(a,0,"2026-03-29",45,10,"Máquina 2"),entry(b,0,"2026-04-02",100,8,"","3"),
+      entry(b,0,"2026-03-26",100,8,"","3")];
+    api.setState({...api.defaults(),history:hist});
+    assert.deepEqual(plain(api.recentEquipment(exercise.id)),["Máquina 2","Máquina 77"]);
+    const squat={...hist[3].exercises[0],variant:"Barra libre"};
+    const p=I.suggest(squat,api.referenceHistory(squat.id),config,{},today);
+    assert.equal(p.kind,"hold");assert.equal(p.weight,100);
+    assert.equal(I.exposures(api.referenceHistory(exercise.id),exercise.id,"Máquina 77").length,1);
+    api.setState(old);
+  });
   check("Ni vínculos completos ni mezclas vinculadas permiten +kg o +reps; se conserva la referencia",()=>{
     const old=api.getState(), data=api.defaults();
     data.history=structuredClone(base);

@@ -371,7 +371,7 @@ function prescribedSets(ex) {
 function variantKey(value) { return String(value || "").trim().replace(/\s+/g, " ").toLowerCase(); }
 function latestExercise(exercise, samePrescription = false) {
   if (!Insights.identified(exercise.variant)) return null;
-  for (const session of state.history) {
+  for (const session of referenceHistory(exercise.id).slice().sort((a,b)=>Date.parse(b.finishedAt)-Date.parse(a.finishedAt))) {
     const ex = session.exercises.find(item => item.id === exercise.id &&
       (!samePrescription || (item.workingSets.length === exercise.workingSets.length &&
         item.workingSets.every((set, i) => set.maxReps === exercise.workingSets[i].maxReps))) &&
@@ -386,7 +386,7 @@ function progression(ex,now=Date.now()) {
   const today=Insights.dateKey(now), wellness=todayWellness(today);
   const {overlap}=recoveryPlan({exercises:[ex]},now);
   const recent=overlap && now-overlap.at<48*HOUR ? overlap : null;
-  const plan=Insights.suggest(ex,referenceHistory(),state.settings,wellness,today,recent);
+  const plan=Insights.suggest(ex,referenceHistory(ex.id),state.settings,wellness,today,recent);
   return state.activeSession?.exercises.includes(ex) ? Insights.forSession(ex,plan,state.settings,wellness,now) : plan;
 }
 
@@ -394,6 +394,7 @@ function expectedWorkingWeight(exercise) {
   const current = Number(exercise.workingSets?.[0]?.weight);
   if (Number.isFinite(current) && current > 0 && variantKey(exercise.workingSets[0].variant ?? exercise.variant) === variantKey(exercise.variant)) return current;
   const previous = latestExercise(exercise)?.workingSets.find(set => set.completed && Number(set.weight) > 0);
+  if (previous?.autoSource || previous?.linked) return progression(exercise).targets?.[0]?.weight??null;
   return previous ? Number(previous.weight) : null;
 }
 function suggestedWarmupWeight(exercise, set) {
@@ -591,7 +592,7 @@ function renderSession() {
 function renderLastWeights(ex) {
   const exact = Insights.identified(ex.variant);
   const selected = variantKey(ex.variant);
-  for (const session of referenceHistory()) {
+  for (const session of referenceHistory(ex.id).slice().sort((a,b)=>Date.parse(b.finishedAt)-Date.parse(a.finishedAt))) {
     const prior = session.exercises.find(item => item.id === ex.id);
     if (!prior || exerciseStatus(prior) === "skipped") continue;
     const matches = set => !exact || variantKey(set.variant ?? prior.variant) === selected;
@@ -602,16 +603,16 @@ function renderLastWeights(ex) {
       const equipment = String(set.variant ?? prior.variant ?? "").trim() || "Sin identificar";
       const rir = set.actualRir != null && set.actualRir !== "" ? " · RIR " + set.actualRir : "";
       const number = set.number ?? prior.workingSets.indexOf(set) + 1;
-      return `<div>S${escapeHtml(number)} · <b>${escapeHtml(set.weight)} kg × ${escapeHtml(repText(set))}</b>${escapeHtml(rir)} · ${escapeHtml(equipment)}</div>`;
+      return `<div>S${escapeHtml(number)} · <b>${escapeHtml(set.weight)} kg × ${escapeHtml(repText(set))}</b>${escapeHtml(rir)} · ${escapeHtml(equipment)}${set.autoSource?" · recuperada automáticamente":set.inferredEquipment?" · equipo inferido, verifica":set.linked?" · vinculada":""}</div>`;
     });
     const warmups = (prior.warmupSets || []).filter(set => set.status === "completed" && matches(set));
     const warmupText = warmups.map(set => `${set.weight ?? "—"} kg × ${set.reps || "—"} · ${set.variant ?? prior.variant ?? ""}`).join(" · ");
     return `<div class="last-session"><strong>Última vez · efectivas</strong> · ${Insights.sessionDate(session)}
       ${lines.join("")}
-      ${exact ? "" : "<p>Solo como referencia. Identifica el equipo en «Variante y descansos» para comparar cargas.</p>"}
+      ${exact ? "" : "<p>Solo como referencia. Confirma el equipo de hoy para comparar cargas.</p>"}
       ${warmups.length ? `<details class="last-warmups"><summary>Aproximaciones utilizadas</summary><span>${escapeHtml(warmupText)}</span></details>` : ""}</div>`;
   }
-  return `<div class="last-session">${exact ? "Sin pesos registrados para esta variante." : "Aún no hay pesos de series efectivas para este ejercicio."}</div>`;
+  return `<div class="last-session">${exact ? "Sin pesos registrados para esta variante." : "Sin pesos comparables para este ejercicio."}</div>`;
 }
 
 function renderExercise(ex, exIndex, day) {
@@ -623,7 +624,7 @@ function renderExercise(ex, exIndex, day) {
   const maxReps = Math.max(...ex.workingSets.map(set => set.maxReps));
   return `<details class="exercise-card ${done ? "done" : ""} ${skipped ? "skipped" : ""} ${current ? "current" : ""}" data-exercise="${exIndex}" ${current || skipped ? "open" : ""}>
     <summary class="exercise-summary"><div><span class="badge ${done ? "accent" : skipped ? "warning" : ""}">${label}</span><h3>${escapeHtml(ex.name)}</h3><div class="exercise-meta"><span>${ex.warmupSets.length} aprox. · ${ex.workingSets.length} efectivas</span><span>${minReps}-${maxReps} reps${ex.note ? " por pierna" : ""}</span><span>RIR ${escapeHtml(ex.workingSets.map(set=>set.targetRir).join(" / "))}</span><span>Entre series: ${formatTime(ex.restSeconds)}</span><span>Al siguiente: ${formatTime(ex.transitionRestSeconds)}</span></div></div></summary>
-    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${recommendation}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
+    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${uncertainPanel(ex.id)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${recommendation}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
 }
 
 function variantTag(record) {
@@ -640,7 +641,7 @@ function workingRepInputs(set, exIndex, setIndex, editing) {
 function renderExerciseOptions(ex, index, template) {
   if (!("variant" in ex)) return "";
   const used = new Set(template?.variants || []);
-  for (const session of state.history) {
+  for (const session of referenceHistory(ex.id)) {
     const prior = session.exercises.find(item => item.id === ex.id);
     for (const set of prior?.workingSets || []) if (set.variant) used.add(set.variant);
   }
@@ -648,7 +649,7 @@ function renderExerciseOptions(ex, index, template) {
   return `${quickEquipment(ex,index,template)}<details class="exercise-options"><summary>Variante y descansos · ${escapeHtml(ex.variant || "sin identificar")}</summary>
     <label>Variante o máquina<input type="text" maxlength="80" data-option="variant" list="variants-${index}" placeholder="Ej. máquina 2" value="${escapeHtml(ex.variant)}"></label>
     <datalist id="variants-${index}">${[...used].map(v => `<option value="${escapeHtml(v)}"></option>`).join("")}</datalist>
-    <p class="muted small">Identifica el equipo para comparar cargas. Los cambios se aplican a las series aún vacías de esta sesión.</p>
+    <p class="muted small">El equipo habitual se propone automáticamente. Los cambios se aplican a las series aún vacías de esta sesión.</p>
     <div class="set-inputs">${seconds("restSeconds", "Entre series (s)", ex.restSeconds)}${seconds("transitionRestSeconds", "Al siguiente (s)", ex.transitionRestSeconds)}</div>
     ${ex.warmupSets.length ? `<div class="set-inputs">${ex.warmupSets.map((s,i) => seconds("warmup-" + i, "Descanso A" + (i + 1) + " (s)", s.restSeconds)).join("")}</div>` : ""}
     <button class="button secondary full" data-action="save-exercise-options" data-exercise="${index}">APLICAR A ESTA SESIÓN</button></details>`;
