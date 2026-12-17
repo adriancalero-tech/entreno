@@ -412,7 +412,9 @@ function suggestedWarmupWeight(exercise, set) {
 }
 
 function setHeader(title, kicker, back = false) {
-  document.querySelector("#page-title").textContent = title;
+  const heading = document.querySelector("#page-title");
+  heading.textContent = title;
+  heading.classList.toggle("long-title", String(title).length > 10);
   document.querySelector("#header-kicker").textContent = kicker;
   document.querySelector("#back-button").classList.toggle("hidden", !back);
   document.querySelectorAll(".bottom-nav button").forEach(b => b.classList.toggle("active", b.dataset.route === route));
@@ -429,6 +431,7 @@ function render() {
   else if (route === "evolution") renderEvolution();
   if (route !== "session") renderTimer();
   window.scrollTo({ top: 0, behavior: "instant" });
+  syncWakeLock();
 }
 
 function cycleState(history=state.history) {
@@ -585,8 +588,11 @@ function renderSession() {
   const done = completedSetCount(s), total = totalSetCount(s);
   const completedExercises=s.exercises.filter(exercise=>exerciseStatus(exercise)==="completed").length;
   const skippedExercises=s.exercises.filter(exercise=>exerciseStatus(exercise)==="skipped").length;
+  const pending=entryTarget(s);
   main.innerHTML = `<section class="session-summary"><div class="stat"><strong>${done}/${total}</strong><span>EFECTIVAS</span></div><div class="stat"><strong>${completedExercises}/${s.exercises.length}</strong><span>EJERCICIOS${skippedExercises ? ` · ${skippedExercises} omit.` : ""}</span></div><div class="stat"><strong>${sessionDuration(s)}</strong><span>TIEMPO</span></div></section>
-    ${sessionTools(s)}${wellnessForm()}<section class="exercise-list">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
+    ${pending?'<button class="button full session-jump" data-action="jump-set">IR A LA SERIE PENDIENTE</button>':""}
+    <section class="exercise-list">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
+    ${sessionTools(s)}${wellnessForm()}
     <section class="panel session-finish"><h2>Cierre de sesión</h2>
       <p class="muted">Finalizar guarda las series registradas${dayById(s.dayId) ? " y avanza el ciclo" : ""}. Pausar conserva el ejercicio y el descanso para continuar más tarde.</p>
       <button class="button full" data-action="finish-session">FINALIZAR ENTRENAMIENTO</button>
@@ -761,9 +767,10 @@ function renderSettings() {
   setHeader("AJUSTES", "PREFERENCIAS");
   main.innerHTML = `<section class="panel"><label class="toggle"><span><strong>Sonido</strong><small class="muted"> Aviso corto al acabar el descanso</small></span><input type="checkbox" data-setting="sound" ${state.settings.sound ? "checked" : ""}></label>
     ${state.settings.sound ? `<button class="button secondary full" data-action="test-sound">PROBAR SONIDO</button>` : ""}
-    <label class="toggle"><span><strong>Vibración</strong><small class="muted"> Si el dispositivo lo permite</small></span><input type="checkbox" data-setting="vibration" ${state.settings.vibration ? "checked" : ""}></label></section>
+    <label class="toggle"><span><strong>Vibración</strong><small class="muted"> Si el dispositivo lo permite</small></span><input type="checkbox" data-setting="vibration" ${state.settings.vibration ? "checked" : ""}></label>
+    <label class="toggle"><span><strong>Pantalla encendida</strong><small class="muted"> Durante la sesión activa, si el navegador lo permite</small></span><input type="checkbox" data-setting="keepAwake" ${state.settings.keepAwake !== false ? "checked" : ""}></label></section>
     <section class="panel"><h2>Doble progresión</h2><div class="set-inputs"><label class="input-suffix">Incremento tren superior<input type="number" inputmode="decimal" min="0.1" step="0.5" data-setting="upperIncrement" value="${state.settings.upperIncrement}"><span>kg</span></label><label class="input-suffix">Incremento tren inferior<input type="number" inputmode="decimal" min="0.1" step="0.5" data-setting="lowerIncrement" value="${state.settings.lowerIncrement}"><span>kg</span></label></div></section>
-    <section class="panel settings-actions"><h2>Tus datos</h2>${backupStatus()}<h3>Copias previas a importación o borrado</h3>${backupButtons()}<button class="button secondary" data-action="export">EXPORTAR DATOS</button><button class="button secondary" data-action="import">IMPORTAR DATOS</button><button class="button danger" data-action="clear-data">BORRAR DATOS ACTUALES</button><p class="small muted">Los datos nunca salen de este navegador salvo cuando tú exportas una copia.</p></section>`;
+    <section class="panel settings-actions"><h2>Tus datos</h2>${storageStatus()}${backupStatus()}<h3>Copias previas a importación o borrado</h3>${backupButtons()}<button class="button secondary" data-action="export">EXPORTAR DATOS</button><button class="button secondary" data-action="import">IMPORTAR DATOS</button><button class="button danger" data-action="clear-data">BORRAR DATOS ACTUALES</button><p class="small muted">Los datos nunca salen de este navegador salvo cuando tú exportas una copia.</p></section>`;
 }
 
 function beginSession() {
@@ -994,21 +1001,32 @@ function resumeSession() {
   if (state.settings.sound && state.activeSession.timer.status === "running") void armTimerAudio();
   route = "session";
   render();
+  jumpToEntry();
+}
+function entryTarget(s) {
+  if (!s || s.pausedAt) return null;
   const pos = s.entryPosition;
   const ex = s.exercises[pos?.exercise];
   const set = ex?.[pos?.series === "warmup" ? "warmupSets" : "workingSets"]?.[pos?.set];
-  const pending = set && !set.completed && set.status !== "skipped" && exerciseStatus(ex) !== "skipped";
-  const index = pending ? Number(pos.exercise) : s.currentExercise;
-  const card = main.querySelector(`.exercise-card[data-exercise="${Number(index)}"]`);
-  if (!card) return;
-  card.open = true;
+  const pending = set && !set.completed && set.status !== "skipped" && !["skipped","completed"].includes(exerciseStatus(ex));
+  const index = pending ? Number(pos.exercise) : Number(s.currentExercise);
   const current = s.exercises[index];
+  if (!current || ["skipped","completed"].includes(exerciseStatus(current))) return null;
   const warmingUp = !current.workingSets.some(item => item.completed) && current.warmupSets.some(item => item.status === "pending");
   const series = pending ? pos.series : (warmingUp ? "warmup" : "working");
   const nextSet = pending ? Number(pos.set) : (warmingUp
     ? current.warmupSets.findIndex(item => item.status === "pending")
     : current.workingSets.findIndex(item => !item.completed));
-  const input = card.querySelector(`input[data-series="${series === "warmup" ? "warmup" : "working"}"][data-set="${nextSet}"]`);
+  return nextSet<0?null:{index,series:series==="warmup"?"warmup":"working",set:nextSet};
+}
+function jumpToEntry() {
+  if (route!=="session" || storage.readError) return;
+  const target=entryTarget(state.activeSession);
+  if (!target) return;
+  const card=main.querySelector(`.exercise-card[data-exercise="${target.index}"]`);
+  if (!card) return;
+  card.open=true;
+  const input=card.querySelector(`input[data-series="${target.series}"][data-set="${target.set}"]`);
   if (input) input.closest("details").open = true;
   (input || card).scrollIntoView({ block: "center" });
 }
@@ -1121,6 +1139,7 @@ function isNumberedImportBackup(key) {
 function adaptiveBackupKey(key) { return /^entreno\.backup\.before-adaptive(?:\.[1-9]\d*)?$/.test(key); }
 function renderRecovery() {
   stopTimerUiOnly();
+  syncWakeLock();
   timerDock.classList.add("hidden");
   setHeader("RECUPERAR DATOS", "ALMACENAMIENTO");
   let availableCopies = "";
@@ -1158,6 +1177,7 @@ document.addEventListener("click", event => {
   else if(action==="save-exercise-options")saveExerciseOptions(button);
   else if(action==="open-day"){selectedDayId=button.dataset.day;route="day";render();}
   else if(action==="start-session")beginSession(); else if(action==="resume-session")resumeSession();
+  else if(action==="jump-set")jumpToEntry();
   else if(action==="pause-session")pauseSession();
   else if(action==="set-rir"){
     const session=state.activeSession, exercise=Number(button.dataset.exercise), index=Number(button.dataset.set);
@@ -1212,6 +1232,52 @@ window.addEventListener("storage",event=>{if(event.key===STORAGE_KEY || event.ke
   document.querySelector("#modal").close();
   route=sessionRoute(route==="session"?"home":route);render();
 }});
+
+// Pantalla encendida solo con la sesión en curso en primer plano. El sistema la libera al ocultar la pestaña.
+let wakeLock = null, wakeLockRequest = null, pageActive=true;
+function wantsWakeLock() {
+  return pageActive && !storage.readError && route === "session" && !!state.activeSession && !state.activeSession.pausedAt &&
+    state.settings.keepAwake !== false && document.visibilityState === "visible";
+}
+function syncWakeLock() {
+  if (typeof navigator.wakeLock?.request!=="function") return;
+  if (!wantsWakeLock()) {
+    const lock=wakeLock; wakeLock=null;
+    if(lock && !lock.released) void lock.release().catch(()=>{});
+    return;
+  }
+  if ((wakeLock && !wakeLock.released) || wakeLockRequest) return;
+  wakeLockRequest = Promise.resolve().then(()=>wantsWakeLock()?navigator.wakeLock.request("screen"):null).then(lock => {
+    if(!lock)return;
+    wakeLock = lock;
+    lock.addEventListener("release", () => { if (wakeLock === lock) wakeLock = null; });
+    if (!wantsWakeLock()) syncWakeLock();
+  }).catch(() => {}).finally(() => { wakeLockRequest = null; });
+}
+document.addEventListener("visibilitychange", syncWakeLock);
+window.addEventListener("pagehide",()=>{pageActive=false;syncWakeLock();});
+window.addEventListener("pageshow",()=>{pageActive=true;syncWakeLock();});
+document.addEventListener("change", event => { if (event.target.matches?.('input[data-setting="keepAwake"]')) syncWakeLock(); });
+
+// Pide al navegador que no borre localStorage/IndexedDB por falta de espacio o inactividad.
+let storagePersisted = null;
+function storageStatus() {
+  if (storagePersisted === null) return '<p class="muted small" data-storage-status>Protección persistente no confirmada. Exporta copias fuera del navegador.</p>';
+  return storagePersisted
+    ? '<p class="muted small" data-storage-status>Almacenamiento persistente concedido. Reduce el riesgo de borrado automático; exporta copias igualmente.</p>'
+    : '<p class="muted small" data-storage-status>Almacenamiento persistente no concedido. El navegador puede liberar espacio eliminando datos. Exporta copias.</p>';
+}
+async function requestPersistentStorage() {
+  if (!navigator.storage?.persisted) return;
+  try {
+    storagePersisted = await navigator.storage.persisted() || (navigator.storage.persist ? await navigator.storage.persist() : false);
+  } catch { storagePersisted = false; }
+  if (route === "settings" && !storage.readError) {
+    const status=main.querySelector("[data-storage-status]");
+    if(status) status.outerHTML=storageStatus();
+  }
+}
+void requestPersistentStorage();
 
 if ("serviceWorker" in navigator && window.isSecureContext && ["http:","https:"].includes(location.protocol)) {
   navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).catch(()=>{

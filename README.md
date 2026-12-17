@@ -16,9 +16,12 @@ Después abre `http://localhost:8000`. También puede abrirse `index.html` direc
 
 Se publica la raíz de `main` sin compilar. Entreno 6 instala `sw.js` en su propia ruta en HTTPS o localhost. Tras la primera carga completa funciona sin conexión mientras se conserve la caché. Sin service worker hace falta red para cargar la página. El worker guarda solo la interfaz, no los datos. Mantener sincronizados versión, URL y orden de estáticos en `index.html` y `sw.js`. Las actualizaciones detectadas esperan al cierre de las ventanas de la app.
 
+Desde Entreno 6.3 la misma web puede añadirse a la pantalla de inicio en modo independiente con `manifest.webmanifest` e `icons/` (precacheados por `sw.js` sin `?v=`). No requiere App Store. Al arrancar se solicita almacenamiento persistente (`navigator.storage.persist()`) y Ajustes → Tus datos indica si el navegador lo ha concedido. Esto reduce el riesgo de eliminación automática, no sustituye una copia JSON externa. Durante una sesión activa y visible se solicita mantener la pantalla encendida con Wake Lock si el navegador lo admite; se desactiva en Ajustes → Pantalla encendida y se libera al pausar, finalizar, ocultar la página, entrar en recuperación o salir de sesión. El botón «Ir a la serie pendiente» lleva a la entrada correspondiente sin completar ni modificar ningún dato.
+
 ## Estructura
 
 - `index.html`: estructura semántica y contenedores de la aplicación.
+- `manifest.webmanifest` e `icons/`: instalación como app (iconos normales y adaptables).
 - `styles.css`: diseño móvil, modo oscuro, safe areas y estados visuales.
 - `app.js`: programa de entrenamiento, estado, persistencia, temporizador, progresión y renderizado.
 - `insights.js`: fechas civiles de Madrid, relación plan/registro, métricas y reglas deterministas de progresión.

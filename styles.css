@@ -25,7 +25,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px 
 .hidden { display: none !important; }
 .app-shell { width: min(100%, 760px); min-height: 100dvh; margin: 0 auto; padding: env(safe-area-inset-top) 16px calc(102px + env(safe-area-inset-bottom)); }
 .topbar { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; min-height: 88px; margin: 0 -16px 12px; padding: 10px 16px; background: linear-gradient(var(--bg) 76%, transparent); }
-.topbar > div { grid-column: 2; text-align: center; }
+.topbar > div { grid-column: 2; min-width: 0; text-align: center; }
+#page-title { overflow-wrap: anywhere; line-height: 1.12; }
+#page-title.long-title { font-size: clamp(1.15rem, 5.4vw, 1.6rem); letter-spacing: .03em; }
 .topbar .icon-button:first-child { grid-column: 1; grid-row: 1; }
 .topbar .icon-button:last-child { grid-column: 3; grid-row: 1; }
 h1, h2, h3, p { margin-top: 0; }
@@ -68,6 +70,7 @@ h3 { margin-bottom: 6px; font-size: 1.05rem; }
 .button.full { width: 100%; }
 .panel { margin-bottom: 14px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .session-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.session-jump { margin-bottom: 14px; min-height: 48px; font-size: .85rem; overflow-wrap: anywhere; }
 .stat { padding: 12px 8px; border-radius: 14px; background: var(--surface); text-align: center; }
 .stat strong { display: block; font-size: 1.15rem; }
 .stat span { color: var(--muted); font-size: .7rem; }
@@ -150,7 +153,7 @@ body:has(.timer-dock:not(.hidden)) .app-shell { padding-bottom: calc(420px + env
 .session-finish { display: grid; gap: 10px; }
 .setting { display: grid; gap: 8px; margin-bottom: 18px; }
 .toggle { display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
-.toggle input { width: 22px; height: 22px; accent-color: var(--accent); }
+.toggle input { width: 22px; height: 22px; accent-color: var(--accent); flex-shrink: 0; }
 .settings-actions { display: grid; gap: 10px; }
 .empty { padding: 42px 20px; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--muted); text-align: center; }
 .toast { position: fixed; z-index: 80; top: calc(16px + env(safe-area-inset-top)); left: 50%; max-width: calc(100% - 32px); padding: 12px 18px; border-radius: 12px; background: var(--text); color: var(--bg); font-weight: 800; opacity: 0; transform: translate(-50%, -20px); transition: .2s; pointer-events: none; }

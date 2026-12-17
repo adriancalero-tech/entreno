@@ -82,6 +82,7 @@ globalThis.api = {
   getHistoryDraft: () => historyDraft,
   cycleState, skipOptional, finishSession, cancelActiveSession, saveExerciseOptions, renderHome, importData, recoveryPlan, planningText, musclesFor,
   pauseSession, resumeSession, sessionRoute, sessionDuration, renderHistorySession, pauseTimer, backupButtons,
+  entryTarget,
   startDay: id => { selectedDayId = id; beginSession(); },
   setState: value => { state = value; },
   autoConfirm: () => { showModal = (_title, _body, actions) => actions.at(-1).action?.(); }
@@ -766,6 +767,30 @@ check("Identidad completa del programa 3+1 salvo las variantes autorizadas del p
   const sw=contents("sw.js");
   const version=sw.match(/const version="([^"]+)"/)[1];
   assert.deepEqual(urls,JSON.parse(sw.match(/const resources=(\[.*?\])/)[1]).map(f=>f+"?v="+version));
+  const manifest=JSON.parse(contents("manifest.webmanifest"));
+  assert.equal(manifest.start_url,"./");assert.equal(manifest.scope,"./");assert.equal(manifest.display,"standalone");
+  const icons=[...manifest.icons.map(icon=>[icon.src,icon.sizes]),["icons/apple-touch-icon.png","180x180"]];
+  const assets=JSON.parse(sw.match(/const appAssets=(\[.*?\])/)[1]);
+  assert.deepEqual(assets,["manifest.webmanifest",...icons.map(i=>i[0])]);
+  for(const [path,size] of icons) {
+    const data=readFileSync(new URL(path,import.meta.url));
+    assert.equal(data.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+    assert.equal(data.readUInt32BE(16)+"x"+data.readUInt32BE(20),size);
+  }
+});
+check("Foco: apunta a la serie pendiente sin mutar progreso ni rutina",()=>{
+  const session=api.createSession(a);
+  const target=()=>JSON.parse(JSON.stringify(api.entryTarget(session)));
+  assert.deepEqual(target(),{index:0,series:"warmup",set:0});
+  session.exercises[0].warmupSets[0].status="skipped";
+  assert.deepEqual(target(),{index:0,series:"warmup",set:1});
+  session.entryPosition={exercise:2,series:"working",set:0};
+  const before=JSON.stringify(session);
+  assert.deepEqual(target(),{index:2,series:"working",set:0});
+  assert.equal(JSON.stringify(session),before);
+  session.exercises[2].status="skipped";
+  assert.deepEqual(target(),{index:0,series:"warmup",set:1});
+  session.pausedAt=Date.now();assert.equal(api.entryTarget(session),null);
 });
 // Solo lectura: los archivos opcionales se comparan en memoria y nunca se escriben.
 for (const [i, file] of process.argv.slice(2).entries()) {
