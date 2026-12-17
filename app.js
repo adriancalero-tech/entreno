@@ -153,12 +153,14 @@ const storage = {
       upperIncrement: validPositive(data.settings.upperIncrement, 2.5),
       lowerIncrement: validPositive(data.settings.lowerIncrement, 5)
     };
-    const sessions = data.activeSession == null ? data.history : [...data.history, data.activeSession];
+    const recycle=validateTracking(clean.settings);
+    const sessions = [...data.history,...(data.activeSession==null?[]:[data.activeSession]),...recycle];
     if (!sessions.every(isValidSession)) throw new Error("Hay una sesión ilegible. Se conserva la copia original.");
     if (new Set(sessions.map(s => s.id)).size !== sessions.length) throw new Error("Hay identificadores de sesión duplicados. Se conserva el original.");
     const modern = data.schemaVersion >= 3;
+    const archived=new Set(recycle);
     for (const session of sessions) {
-      if (!session.exercises.every(ex => ex && typeof ex.id === "string" && Array.isArray(modern ? ex.workingSets : ex.sets) &&
+      if (!session.exercises.every(ex => ex && typeof ex.id === "string" && Array.isArray(modern || archived.has(session) ? ex.workingSets : ex.sets) &&
           (ex.warmupSets == null || Array.isArray(ex.warmupSets)) &&
           [...(ex.workingSets || ex.sets), ...(ex.warmupSets || [])].every(set => set && typeof set === "object"))) {
         throw new Error("Las series de una sesión son ilegibles.");
@@ -186,7 +188,7 @@ const storage = {
       return defaults(); // La pantalla de recuperación bloquea el entrenamiento y las escrituras.
     }
   },
-  save(data, importing = false) {
+  save(data, importing = false, optional = false) {
     try {
       if (this.readError && !importing) throw new Error(this.readError);
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -209,6 +211,10 @@ const storage = {
       this.readError = "";
       return true;
     } catch (error) {
+      if (optional && (["QuotaExceededError","NS_ERROR_DOM_QUOTA_REACHED"].includes(error.name) || [22,1014].includes(error.code))) {
+        notify("No se guardó el cambio. Falta espacio; exporta una copia. Tu sesión se conserva.");
+        return false;
+      }
       this.readError = error.message;
       renderRecovery();
       return false;
@@ -380,7 +386,7 @@ function progression(ex,now=Date.now()) {
   const today=Insights.dateKey(now), wellness=todayWellness(today);
   const {overlap}=recoveryPlan({exercises:[ex]},now);
   const recent=overlap && now-overlap.at<48*HOUR ? overlap : null;
-  const plan=Insights.suggest(ex,state.history,state.settings,wellness,today,recent);
+  const plan=Insights.suggest(ex,referenceHistory(),state.settings,wellness,today,recent);
   return state.activeSession?.exercises.includes(ex) ? Insights.forSession(ex,plan,state.settings,wellness,now) : plan;
 }
 
@@ -417,13 +423,13 @@ function render() {
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-function cycleState() {
+function cycleState(history=state.history) {
   const days = workoutProgram.days;
-  const last = state.history.find(s => dayById(s.dayId) && s.finishedAt);
+  const last = history.find(s => dayById(s.dayId) && s.finishedAt);
   const after = days.findIndex(day => day.id === last?.dayId) + 1;
   const optionalSkipped = last && state.settings.optionalSkippedAfter === last.id;
   const index = after === days.length || (after === 3 && optionalSkipped) ? 0 : after;
-  return { next: days[index], completed: index, last };
+  return { next: days[index], last };
 }
 
 // Metadatos de planificación. No cambian las plantillas ni se guardan en el historial.
@@ -521,20 +527,22 @@ function skipOptional() {
 
 function renderHome() {
   setHeader("ENTRENO", "TU RUTINA");
-  timerDock.classList.add("hidden");
-  const { next, completed } = cycleState();
+  const { next, last } = cycleState();
   const active = state.activeSession;
   const nextAction = active
     ? '<button class="button full" data-action="resume-session">REANUDAR SESIÓN</button>'
     : `${next.optional ? '<button class="button full" data-action="skip-optional">OMITIR D Y PASAR A A</button>' : ""}<button class="button ${next.optional ? "secondary " : ""}full" data-action="open-day" data-day="${next.id}">VER ENTRENAMIENTO ${next.letter}</button>`;
   main.innerHTML = `<section class="panel cycle"><p class="eyebrow">CICLO FLEXIBLE 3+1</p>
     <h2>${active ? (active.pausedAt ? "En pausa · " : "En curso · ") + escapeHtml(active.dayName) : "Siguiente en la secuencia · " + next.letter + " — " + next.name + (next.optional ? " (opcional)" : "")}</h2>
-    <p class="muted">${completed}/3 sesiones principales finalizadas. ${next.optional ? "D opcional disponible." : "A → B → C · D opcional tras C."}</p>
+    <p class="muted">${last?"Última sesión: "+escapeHtml(last.dayName)+". ":""}A → B → C · D opcional</p>
     ${active ? "" : planningPanel(next)}${nextAction}</section>
-    ${homeInsights(next)}<section class="day-grid" aria-label="Plantillas de entrenamiento">${workoutProgram.days.map(day => `
+    <h2>${active?"Consultar entrenamientos":"Elige qué entrenar hoy"}</h2>
+    <p class="small muted">${active?"Reanuda o cierra la sesión actual antes de empezar otra.":"Puedes cambiar el orden. Solo se guardará el entrenamiento que finalices."}</p>
+    <section class="day-grid" aria-label="Plantillas de entrenamiento">${workoutProgram.days.map(day => `
       <button class="day-card" data-action="open-day" data-day="${day.id}" type="button">
         <span class="day-card-top"><span class="day-number">ENTRENAMIENTO ${day.letter}</span><span class="badge">${day.optional ? "OPCIONAL" : "PRINCIPAL"}</span></span>
-        <strong>${day.name}</strong><span class="muted small">${day.subtitle}</span></button>`).join("")}</section>`;
+        <strong>${day.name}</strong><span class="muted small">${day.subtitle}</span></button>`).join("")}</section>
+    ${homeInsights(next)}${reports()}${backupStatus()}`;
 }
 
 function renderDay() {
@@ -543,16 +551,15 @@ function renderDay() {
   setHeader(day.name, `ENTRENAMIENTO ${day.letter}`, true);
   const active = state.activeSession;
   const { next } = cycleState();
-  const canStart = !active && next.id === day.id;
+  const following=workoutProgram.days[(workoutProgram.days.indexOf(day)+1)%workoutProgram.days.length];
   const workingCount = day.exercises.reduce((n, ex) => n + prescribedSets(ex).length, 0);
   main.innerHTML = `<section class="panel"><p class="eyebrow">${day.optional ? "OPCIONAL" : "PRINCIPAL"}</p><h2>${day.letter} — ${day.name}</h2>
     <p>${day.subtitle}</p><p class="muted">${day.exercises.length} ejercicios · ${workingCount} series efectivas</p>
-    ${!active && (canStart || (next.optional && day.letter === "A")) ? planningPanel(day) : ""}
+    ${!active ? planningPanel(day) : ""}
     ${day.exercises.some(ex => ex.thirdSet) ? '<label class="toggle">Tercera serie de sentadilla en nuevas sesiones B<input type="checkbox" data-setting="thirdSquatSet" ' + (state.settings.thirdSquatSet ? "checked" : "") + '></label>' : ""}
     ${active ? `<button class="button full" data-action="resume-session">REANUDAR · ${escapeHtml(active.dayName)}</button>` :
-      canStart ? '<button class="button full" data-action="start-session">COMENZAR ENTRENAMIENTO</button>' :
-      next.optional && day.letter === "A" ? '<button class="button full" data-action="skip-optional">OMITIR D Y PASAR A A</button>' :
-      `<p class="muted">Siguiente en la secuencia: ${next.letter} — ${next.name}.</p>`}
+      `${day!==next?`<p class="day-goal">Has elegido ${day.letter} en lugar de ${next.letter}. Al finalizar seguirá ${following.optional?"D (opcional) o A":following.letter}. No se registran días saltados.</p>`:""}
+      <button class="button full" data-action="start-session">COMENZAR ENTRENAMIENTO</button>`}
     </section><section class="exercise-list">${day.exercises.map((ex,i) => {
       const set = ex.workingSets[0];
       return `<article class="panel"><span class="day-number">${String(i+1).padStart(2,"0")}</span><h3>${ex.name}</h3>
@@ -571,7 +578,7 @@ function renderSession() {
   const completedExercises=s.exercises.filter(exercise=>exerciseStatus(exercise)==="completed").length;
   const skippedExercises=s.exercises.filter(exercise=>exerciseStatus(exercise)==="skipped").length;
   main.innerHTML = `<section class="session-summary"><div class="stat"><strong>${done}/${total}</strong><span>EFECTIVAS</span></div><div class="stat"><strong>${completedExercises}/${s.exercises.length}</strong><span>EJERCICIOS${skippedExercises ? ` · ${skippedExercises} omit.` : ""}</span></div><div class="stat"><strong>${sessionDuration(s)}</strong><span>TIEMPO</span></div></section>
-    ${wellnessForm()}<section class="exercise-list">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
+    ${sessionTools(s)}${wellnessForm()}<section class="exercise-list">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
     <section class="panel session-finish"><h2>Cierre de sesión</h2>
       <p class="muted">Finalizar guarda las series registradas${dayById(s.dayId) ? " y avanza el ciclo" : ""}. Pausar conserva el ejercicio y el descanso para continuar más tarde.</p>
       <button class="button full" data-action="finish-session">FINALIZAR ENTRENAMIENTO</button>
@@ -584,7 +591,7 @@ function renderSession() {
 function renderLastWeights(ex) {
   const exact = Insights.identified(ex.variant);
   const selected = variantKey(ex.variant);
-  for (const session of state.history) {
+  for (const session of referenceHistory()) {
     const prior = session.exercises.find(item => item.id === ex.id);
     if (!prior || exerciseStatus(prior) === "skipped") continue;
     const matches = set => !exact || variantKey(set.variant ?? prior.variant) === selected;
@@ -599,7 +606,7 @@ function renderLastWeights(ex) {
     });
     const warmups = (prior.warmupSets || []).filter(set => set.status === "completed" && matches(set));
     const warmupText = warmups.map(set => `${set.weight ?? "—"} kg × ${set.reps || "—"} · ${set.variant ?? prior.variant ?? ""}`).join(" · ");
-    return `<div class="last-session"><strong>Última vez · efectivas</strong>
+    return `<div class="last-session"><strong>Última vez · efectivas</strong> · ${Insights.sessionDate(session)}
       ${lines.join("")}
       ${exact ? "" : "<p>Solo como referencia. Identifica el equipo en «Variante y descansos» para comparar cargas.</p>"}
       ${warmups.length ? `<details class="last-warmups"><summary>Aproximaciones utilizadas</summary><span>${escapeHtml(warmupText)}</span></details>` : ""}</div>`;
@@ -690,6 +697,7 @@ function renderSet(set, exIndex, setIndex) {
   return `<article class="set-card ${set.completed ? "done" : ""}"><div class="set-top"><span class="set-title">S${escapeHtml(set.number)}${set.completed ? " · ✓" : ""} · ${escapeHtml(set.minReps)}-${escapeHtml(set.maxReps)} REPS${variantTag(set)}</span><span class="target-rir">RIR OBJ. ${escapeHtml(set.targetRir)}</span></div>
     <div class="set-inputs"><label class="input-suffix">Peso<input data-field="weight" data-series="working" data-exercise="${exIndex}" data-set="${setIndex}" type="number" inputmode="decimal" min="0" step="any" value="${escapeHtml(set.weight)}"><span>kg</span></label>
     ${workingRepInputs(set, exIndex, setIndex, false)}</div>
+    ${shortcutButtons(state.activeSession.exercises[exIndex],exIndex,setIndex)}
     <label>RIR realizado <span class="muted">(opcional)</span></label><div class="rir-picker" role="group" aria-label="RIR realizado">${["0","1","2","3","4+"].map(v=>`<button type="button" data-action="set-rir" data-exercise="${exIndex}" data-set="${setIndex}" data-value="${v}" class="${set.actualRir===v ? "selected" : ""}">${v}</button>`).join("")}</div>
     <button type="button" class="button full ${set.completed ? "secondary" : ""}" data-action="toggle-set" data-exercise="${exIndex}" data-set="${setIndex}">${set.completed ? "DESMARCAR SERIE" : "✓ COMPLETAR SERIE"}</button></article>`;
 }
@@ -697,8 +705,7 @@ function renderSet(set, exIndex, setIndex) {
 function renderHistory() {
   if (storage.readError) return renderRecovery();
   setHeader("HISTORIAL", "TUS SESIONES");
-  timerDock.classList.add("hidden");
-  main.innerHTML = state.history.length ? state.history.map(renderHistorySession).join("") : `<div class="empty"><h2>Aún no hay sesiones</h2><p>Finaliza tu primer entrenamiento y aparecerá aquí.</p></div>`;
+  main.innerHTML = archivePanel()+(state.history.length ? state.history.map(renderHistorySession).join("") : `<div class="empty"><h2>Aún no hay sesiones</h2><p>Finaliza tu primer entrenamiento y aparecerá aquí.</p></div>`);
 }
 
 function renderHistorySession(session) {
@@ -730,16 +737,16 @@ function renderHistorySet(set, exerciseIndex, setIndex, editing) {
 }
 
 function renderSettings() {
-  setHeader("AJUSTES", "PREFERENCIAS"); timerDock.classList.add("hidden");
+  setHeader("AJUSTES", "PREFERENCIAS");
   main.innerHTML = `<section class="panel"><label class="toggle"><span><strong>Sonido</strong><small class="muted"> Aviso corto al acabar el descanso</small></span><input type="checkbox" data-setting="sound" ${state.settings.sound ? "checked" : ""}></label>
     ${state.settings.sound ? `<button class="button secondary full" data-action="test-sound">PROBAR SONIDO</button>` : ""}
     <label class="toggle"><span><strong>Vibración</strong><small class="muted"> Si el dispositivo lo permite</small></span><input type="checkbox" data-setting="vibration" ${state.settings.vibration ? "checked" : ""}></label></section>
     <section class="panel"><h2>Doble progresión</h2><div class="set-inputs"><label class="input-suffix">Incremento tren superior<input type="number" inputmode="decimal" min="0.1" step="0.5" data-setting="upperIncrement" value="${state.settings.upperIncrement}"><span>kg</span></label><label class="input-suffix">Incremento tren inferior<input type="number" inputmode="decimal" min="0.1" step="0.5" data-setting="lowerIncrement" value="${state.settings.lowerIncrement}"><span>kg</span></label></div></section>
-    <section class="panel settings-actions"><h2>Tus datos</h2>${backupButtons()}<button class="button secondary" data-action="export">EXPORTAR DATOS</button><button class="button secondary" data-action="import">IMPORTAR DATOS</button><button class="button danger" data-action="clear-data">BORRAR DATOS ACTUALES</button><p class="small muted">Los datos nunca salen de este navegador salvo cuando tú exportas una copia.</p></section>`;
+    <section class="panel settings-actions"><h2>Tus datos</h2>${backupStatus()}<h3>Copias previas a importación o borrado</h3>${backupButtons()}<button class="button secondary" data-action="export">EXPORTAR DATOS</button><button class="button secondary" data-action="import">IMPORTAR DATOS</button><button class="button danger" data-action="clear-data">BORRAR DATOS ACTUALES</button><p class="small muted">Los datos nunca salen de este navegador salvo cuando tú exportas una copia.</p></section>`;
 }
 
 function beginSession() {
-  const day = dayById(selectedDayId); if (!day || state.activeSession || cycleState().next.id !== day.id) return;
+  const day = dayById(selectedDayId); if (!day || state.activeSession) return;
   state.activeSession = createSession(day); if (!persist()) return; route = "session"; render();
 }
 
@@ -751,15 +758,17 @@ function updateInput(input) {
   let value = input.value.trim();
   if (value !== "") { const n = Number(value); if (!Number.isFinite(n) || n < 0) value = ""; else if (["reps","repsRight"].includes(input.dataset.field)) value = String(Math.floor(n)); }
   const changed=set[input.dataset.field]!==value;
-  set[input.dataset.field] = value;
-  s.entryPosition = { exercise: Number(input.dataset.exercise), set: Number(input.dataset.set),
-    series: input.dataset.series === "warmup" ? "warmup" : "working" };
+  recordEntry(s,exercise,set,input.dataset,value);
+  // El evento change al perder el foco repite input. No quitar el botón que se está pulsando.
+  if (persist() && changed && input.dataset.series==="working") refreshCoach(input,exercise);
+}
+function recordEntry(s,exercise,set,data,value) {
+  set[data.field]=value;
+  s.entryPosition={exercise:Number(data.exercise),set:Number(data.set),series:data.series==="warmup"?"warmup":"working"};
   if ("variant" in exercise) {
     if (untouched(set)) delete set.variant;
     else set.variant ??= exercise.variant;
   }
-  // El evento change al perder el foco repite input. No quitar el botón que se está pulsando.
-  if (persist() && changed && input.dataset.series==="working") refreshCoach(input,exercise);
 }
 
 function updateHistoryInput(input) {
@@ -852,7 +861,7 @@ function stopTimerUiOnly() { clearInterval(timerInterval); timerInterval=null; }
 function renderTimer() {
   clearInterval(timerInterval); timerInterval=null; const t=state.activeSession?.timer;
   if (!t || t.status === "idle" || state.activeSession.pausedAt || storage.readError) { timerDock.classList.add("hidden"); return; }
-  timerDock.classList.toggle("hidden", route !== "session"); tickTimer();
+  timerDock.classList.remove("hidden"); tickTimer();
   if (t.status === "running") timerInterval=setInterval(tickTimer,250);
 }
 function tickTimer() {
@@ -1033,7 +1042,7 @@ function saveHistoryEdit(sessionId){
 
 function deleteHistorySession(sessionId){
   const session=state.history.find(item=>item.id===sessionId);if(!session)return;
-  showModal("¿Eliminar esta sesión?","Esta acción eliminará definitivamente este entrenamiento del historial.",[{label:"VOLVER"},{label:"ELIMINAR SESIÓN",className:"danger",action:()=>{const previousLength=state.history.length;state.history=state.history.filter(item=>item.id!==sessionId);if(state.history.length===previousLength)return;if(editingHistoryId===sessionId){editingHistoryId=null;historyDraft=null;}persist();renderHistory();notify("Sesión eliminada");}}]);
+  changeArchive(sessionId,false);
 }
 
 function finishSession() {
@@ -1068,7 +1077,12 @@ function downloadJson(json, name) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function exportData() { downloadJson(storage.export(state), "entreno"); }
+function exportData() {
+  downloadJson(storage.export(state), "entreno");
+  if (storage.readError) return;
+  try { localStorage.setItem("entreno.export.request",Insights.dateKey()); } catch { return; }
+  if (route==="settings") renderSettings();
+}
 function backupButtons() {
   const copies = [[BACKUP_KEY, "COPIA ANTERIOR AL CICLO 3+1"], [IMPORT_BACKUP_KEY, "COPIA PREVIA A IMPORTACIÓN 1"]];
   for (let i = 0; i < localStorage.length; i++) {
@@ -1099,7 +1113,7 @@ function renderRecovery() {
 async function importData(file) {
   try {
     const imported = storage.import(await file.text());
-    showModal("Importar datos", "Se guardará una copia del JSON anterior antes de reemplazar sesión, historial, agenda, recuperación y ajustes. Los archivos anteriores a V5 no contienen agenda ni recuperación.", [
+    showModal("Importar datos", replaceWarning+" Las copias antiguas pueden no incluir las funciones nuevas.", [
       { label: "CANCELAR" }, { label: "IMPORTAR", action: () => {
         if (!storage.save(imported, true)) return;
         stopTimerUiOnly();
@@ -1117,6 +1131,7 @@ async function importData(file) {
 document.addEventListener("click", event => {
   const button=event.target.closest("button");if(!button)return;const {action}=button.dataset;
   if(button.dataset.route){route=button.dataset.route;selectedDayId=null;render();return;}
+  if(!storage.readError && trackingAction(button))return;
   if(!storage.readError && featureClick(button))return;
   if(action==="skip-optional")skipOptional();
   else if(action==="save-exercise-options")saveExerciseOptions(button);
@@ -1151,10 +1166,11 @@ document.addEventListener("click", event => {
   else if(action==="download-original")downloadJson(localStorage.getItem(STORAGE_KEY),"entreno-original");
   else if(action==="download-backup" && ([BACKUP_KEY,IMPORT_BACKUP_KEY].includes(button.dataset.key) || isNumberedImportBackup(button.dataset.key) || adaptiveBackupKey(button.dataset.key)))downloadJson(localStorage.getItem(button.dataset.key),"entreno-copia");
   else if(action==="export")exportData();else if(action==="import")document.querySelector("#import-input").click();
-  else if(action==="clear-data")showModal("Borrar datos actuales","Se eliminarán el historial, la sesión activa, la agenda, los registros de recuperación y los ajustes actuales. Las copias de seguridad guardadas se conservarán.",[{label:"CANCELAR"},{label:"BORRAR DATOS ACTUALES",className:"danger",action:()=>{if(state.activeSession)stopTimer(false);else releaseTimerAudio();storage.clear();state=defaults();route="settings";render();notify("Datos actuales borrados");}}]);
+  else if(action==="clear-data")showModal("Borrar datos actuales",replaceWarning,[{label:"CANCELAR"},{label:"BORRAR DATOS ACTUALES",className:"danger",action:resetCurrent}]);
 });
 
 document.addEventListener("change", event => {
+  if(!storage.readError && trackingChange(event.target))return;
   if(!storage.readError && featureChange(event.target))return;
   const el=event.target;if(el.matches("input[data-field]"))updateInput(el);
   if(el.matches("input[data-history-field]"))updateHistoryInput(el);
@@ -1176,4 +1192,9 @@ window.addEventListener("storage",event=>{if(event.key===STORAGE_KEY || event.ke
   route=sessionRoute(route==="session"?"home":route);render();
 }});
 
+if ("serviceWorker" in navigator && window.isSecureContext && ["http:","https:"].includes(location.protocol)) {
+  navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).catch(()=>{
+    notify("Modo sin conexión no disponible. El registro local sigue activo.");
+  });
+}
 render();

@@ -14,7 +14,7 @@ Después abre `http://localhost:8000`. También puede abrirse `index.html` direc
 
 ## Publicación en GitHub Pages
 
-En GitHub abre **Settings → Pages**, elige **Deploy from a branch**, selecciona la rama `main`, la carpeta `/root` y guarda. No hay proceso de compilación ni service worker.
+Se publica la raíz de `main` sin compilar. Entreno 6 instala `sw.js` en su propia ruta en HTTPS o localhost. Tras la primera carga completa funciona sin conexión mientras se conserve la caché. Sin service worker hace falta red para cargar la página. El worker guarda solo la interfaz, no los datos. Mantener sincronizados versión, URL y orden de estáticos en `index.html` y `sw.js`. Las actualizaciones detectadas esperan al cierre de las ventanas de la app.
 
 ## Estructura
 
@@ -35,7 +35,7 @@ Para cambiar aproximaciones o series efectivas, edita sus arrays correspondiente
 
 ## Ciclo 3+1
 
-La portada indica la siguiente sesión según el historial. A (torso, 16 efectivas), B (pierna, 12) y C (full body, 13) van en orden. Tras C puedes hacer D (complementario, 12) u omitirlo para volver a A. Puedes consultar todas las plantillas. Los días transcurridos entre entrenamientos son libres.
+En **Elige qué entrenar hoy** puedes empezar cualquier sesión, aunque no sea la sugerida. El orden de referencia es A (torso, 16 efectivas), B (pierna, 12), C (full body, 13) y D (complementario, 12) opcional. Si toca A pero haces B, al finalizar solo se guarda B y aparece C. Abrir la ficha no cambia ni el historial ni la agenda. Una sesión activa o pausada impide empezar otra. Tras C puedes hacer D u omitirla. No se crean entrenos por los días saltados.
 
 **La siguiente sesión no es una cita.** Durante las cuatro primeras semanas desde la primera sesión registrada del 3+1, la recomendación es hacer solo A, B y C. D sigue disponible si hay recuperación suficiente. No hay reinicio los lunes. La portada y la ficha comparan los músculos de la sesión prevista con las series efectivas realizadas recientemente, incluso en sesiones parciales. Por ejemplo, tras la sentadilla de B se considera el solapamiento con el peso muerto de C; tras el press de hombro de D se considera el de A. La referencia de 48–72 horas se muestra con fechas locales desde la última serie coincidente (o desde el final de la sesión si no hay hora de la serie). Es orientativa y nunca deshabilita el inicio. Las aproximaciones, los ejercicios omitidos y las series pendientes no cuentan para este aviso.
 
@@ -65,6 +65,12 @@ La ficha diaria opcional registra energía, fatiga, agujetas, molestia muscular/
 
 ## Motor de sugerencias
 
+En Evolución → Recuperar pesos anteriores, confirma las correspondencias entre un registro antiguo y el equipo actual. Son reversibles y se aplican al consultar referencias, sin modificar los entrenamientos originales. Cuando un ejercicio tiene dos o tres series según la sesión, la app separa sus objetivos. Un resultado completo intermedio con otra prescripción, igual carga, reps en rango y RIR suficiente no sustituye las dos exposiciones necesarias para subir.
+
+La tendencia compara repeticiones totales en hasta ocho días de igual carga, equipo y prescripción, con pausas de hasta 21 días entre muestras. La confianza es baja con pocos datos, RIR incompleto o pausa prolongada, media desde dos días y alta desde cuatro con RIR. Tres totales iguales indican estabilidad, no necesariamente un problema. El informe semanal separa récords históricos de la primera referencia.
+
+En sesión, ajusta kg con el salto del equipo y repeticiones por lado; el primer + de reps parte del mínimo. Repetir peso copia solo kg del mismo equipo en una serie vacía. La estimación de fin usa el porcentaje de efectivas pendientes y la mediana superior de hasta seis sesiones completas del mismo día (60 minutos si no hay registros válidos). La calculadora reparte discos simétricamente por lado, sin límite de unidades, e indica si falta peso.
+
 En Inicio y en la ficha del próximo entrenamiento puedes ver el objetivo de la primera serie si repites el equipo indicado. Durante el entrenamiento, confirma el equipo con un toque o escribe su nombre en «Variante y descansos». La última carga anotada sigue visible aunque falte la variante; solo las efectivas del mismo ejercicio y equipo identificado sirven para calcular objetivos. Elegir otro equipo no reasigna las series ya anotadas.
 
 - Si hay margen y se ha registrado el RIR, intenta sumar una repetición en la serie con menos reps sin salir del rango. En unilaterales cuenta el lado con menos reps. Si usaste cargas distintas se muestran las referencias por serie, sin proponer subidas.
@@ -77,7 +83,9 @@ Aceptar una propuesta copia **solo el peso** en la primera efectiva pendiente y 
 
 ## Datos
 
-Todos los datos se guardan únicamente en `localStorage` del navegador. No se usan analytics, cookies, servidores externos ni trackers. Desde Ajustes puedes exportar una copia JSON, restaurarla o borrar todos los datos.
+El registro se guarda en `localStorage`. No se envían datos personales a servicios externos. La exportación JSON de Ajustes permite trasladarlos a otro dispositivo, no sincronizarlos ni fusionarlos. Se recuerda la última descarga solicitada y se sugiere otra al cabo de siete días; esto no acredita que el archivo se haya conservado. El historial avisa de posibles duplicados y permite restaurar sesiones de la papelera. Borrado general e importación guardan primero una copia local numerada. Las copias del navegador no protegen ante la pérdida del dispositivo o la eliminación de sus datos.
+
+**Evolución** incluye medidas, medias semanales, objetivo personal, carga relativa (último peso corporal registrado en los siete días anteriores o el mismo día) y un álbum local separado. Las fotos se reducen y recodifican a JPEG en IndexedDB (`entreno-3p1-album`). Se exportan e importan por separado, sin reemplazar fotos ni aceptar una importación parcial. El álbum permanece al importar o reiniciar entrenos; se pueden eliminar fotos individualmente. Los archivos exportados no están cifrados. IndexedDB, localStorage y CacheStorage comparten origen con otros proyectos del mismo dominio: las cachés usan el prefijo `entreno-3p1-static-`; los nombres no son una barrera de seguridad entre páginas del mismo origen.
 
 El formato actual es `schemaVersion: 5`. Mantiene `entreno.data` y añade dos colecciones independientes (`plans` y `wellness`) y ajustes opcionales de equipo. La lectura no escribe. Antes de la primera escritura sobre V1–V4 se conserva el texto original. Para V1–V3 se reutiliza la copia previa al 3+1 si ya contiene exactamente ese texto; en los demás casos se guarda en `entreno.backup.before-adaptive` (numerado si ya existe otro). Se mantienen las copias anteriores a 3+1 y todas las de importación. Cada importación confirmada respalda el estado previo sin sobrescribir copias diferentes. Desde Ajustes se pueden descargar. Si no hay espacio, el original no se reemplaza.
 

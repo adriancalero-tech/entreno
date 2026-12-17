@@ -24,7 +24,7 @@ function wellnessForm() {
 }
 function recentEquipment(id) {
   const found=new Map();
-  for (const s of state.history) {
+  for (const s of referenceHistory()) {
     if (!s.finishedAt) continue;
     for (const ex of s.exercises) {
       if (ex.id!==id) continue;
@@ -56,7 +56,7 @@ function previewFor(ex,day) {
   return {label,plan,goal:kgText(target.weight)+" × "+target.reps};
 }
 function dayPreview(ex,day) {
-  if (state.activeSession || cycleState().next.id!==day.id) return "";
+  if (state.activeSession) return "";
   const preview=previewFor(ex,day);
   if (!preview) return "";
   return `<p class="day-goal"><b>S1 · ${preview.goal}</b> si usas ${escapeHtml(preview.label)}<br>${escapeHtml(preview.plan.text)}</p>`;
@@ -94,12 +94,14 @@ function suggestionCard(ex,index) {
   return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}">
     <strong>${title}</strong>
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
-    <p>${escapeHtml(s.text)}</p>
+    <p>${escapeHtml(s.text)}</p>${trendText(s.trend)}
     ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}
     ${goal?`${action}<small>Solo se copia el peso en una serie vacía.</small>`:""}
     ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label><button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;
 }
 function refreshCoach(control,ex) {
+  const repeat=control.closest?.(".set-card")?.querySelector(".repeat");
+  if (repeat) repeat.disabled=!untouched(ex.workingSets[Number(control.dataset.set)]);
   const panel=control.closest?.(".exercise-card")?.querySelector(".coach");
   if (!panel) return;
   const set=ex.workingSets[Number(control.dataset.set)];
@@ -194,8 +196,11 @@ function renderEvolution() {
       if (Insights.identified(raw)) variants.set(Insights.variant(raw),raw); else unknown++;
     }
   }
+  const projected=referenceHistory();
+  for (const p of projected) for (const ex of p.exercises) if (ex.id===uiStats.id)
+    for (const t of Insights.done(ex)) if (Insights.identified(t.variant)) variants.set(Insights.variant(t.variant),t.variant);
   if (!variants.has(uiStats.variant)) uiStats.variant=variants.keys().next().value||"";
-  const all=Insights.exposures(state.history,uiStats.id,uiStats.variant).filter(p=>p.date<=today).sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at);
+  const all=Insights.exposures(uiStats.id.startsWith("3p1-")?projected:state.history,uiStats.id,uiStats.variant).filter(p=>p.date<=today).sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at);
   const records=all.filter(p=>p.date>=from), best=Insights.best(records.flatMap(p=>p.rows)), lifetime=Insights.best(all.flatMap(p=>p.rows));
   const ref=records.length?Insights.best(records.at(-1).rows).weight:null;
   const repPR=all.reduce((top,p)=>p.rows.reduce((n,r)=>r.weight===ref?Math.max(n,r.reps):n,top),0);
@@ -227,16 +232,18 @@ function renderEvolution() {
     <section class="panel"><p class="eyebrow">MISMA VARIANTE · MISMO EQUIPO</p><h2>Por ejercicio</h2><div class="feature-fields">
     <label>Ejercicio<select data-feature="exercise">${[...catalog].map(([id,name])=>opt(id,name+(id.startsWith("3p1-")?"":" · rutina anterior"),uiStats.id)).join("")}</select></label>
     <label>Variante exacta<select data-feature="variant">${variants.size?[...variants].map(([id,v])=>opt(id,v,uiStats.variant)).join(""):opt("","Sin variante identificada","")}</select></label></div>
-    <p class="small muted">${unknown?unknown+" efectivas sin equipo identificable en el historial; se excluyen de las comparaciones.":"Solo se comparan efectivas con peso y repeticiones válidos."}</p>
+    <p class="small muted">${unknown?unknown+" efectivas sin equipo original identificado. Para compararlas, confirma su equipo en Recuperar pesos anteriores.":"Solo se comparan efectivas con peso y repeticiones válidos."}</p>
     <label>Medida<select data-feature="metric">${Object.entries(metricNames).map(([id,name])=>opt(id,name,uiStats.metric)).join("")}</select></label>
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
+    ${relativeLoad(records)}
     ${change===null?"":`<p class="small">Cambio entre los dos últimos valores comparables: ${change>0?"+":""}${fmtN(change)} ${unit}.</p>`}
     ${best?"<p>Mejor serie del periodo: <strong>"+rowText(best)+"</strong></p>":"<p>No hay series comparables en este periodo.</p>"}
     ${lifetime?"<p class='small'>Récord de carga (desempate por reps): "+rowText(lifetime)+" · todo el historial.</p>":""}
     ${repPR?"<p class='small'>Récord a "+fmtN(ref)+" kg: "+repPR+" reps · todo el historial.</p>":""}
     <p class="small muted">Volumen: kg anotados × reps realizadas; en búlgaras se suman ambos lados y se usa la pierna de menos reps para comparar rendimiento. 1RM: estimación Epley solo en básicos con barra libre, 2–10 reps y RIR registrado 0–2.</p>
     ${records.length?`<details><summary>Series por sesión (${records.length})</summary>${records.slice(-cap).reverse().map(p=>`<p class="small"><strong>${p.date}</strong> · ${p.rows.map(rowText).join(" · ")}<br>${fmtN(p.rows.reduce((n,r)=>n+r.volume,0))} kg·rep registrados</p>`).join("")}${cap<records.length?'<button class="button secondary" data-action="more-series">Ver más series</button>':""}</details>`:""}</section>
-    <details class="panel compact"><summary>Registros de recuperación <small>${latestWell.length} en el periodo</small></summary>${latestWell.map(w=>`<p class="small"><strong>${w.date}</strong> · ${Object.keys(wellLabels).filter(k=>w[k]).map(k=>wellLabels[k]+": "+escapeHtml(w[k])).join(" · ")} ${escapeHtml(w.note||"")}</p>`).join("")||"Sin registros."}</details>`;
+    <details class="panel compact"><summary>Registros de recuperación <small>${latestWell.length} en el periodo</small></summary>${latestWell.map(w=>`<p class="small"><strong>${w.date}</strong> · ${Object.keys(wellLabels).filter(k=>w[k]).map(k=>wellLabels[k]+": "+escapeHtml(w[k])).join(" · ")} ${escapeHtml(w.note||"")}</p>`).join("")||"Sin registros."}</details>
+    ${bodyPanel()}${Album.panel()}${linkPanel()}`;
 }
 
 function featureClick(button) {

@@ -12,6 +12,77 @@ export function verifyInsights(api,check,saved) {
   }
   const base=[entry(a,0,"2026-03-26"),entry(a,0,"2026-04-02")], exercise=base[0].exercises[0];
   const rec=(hist=base,w,settings=config)=>I.suggest(exercise,hist,settings,w,today);
+  check("Ni vínculos completos ni mezclas vinculadas permiten +kg o +reps; se conserva la referencia",()=>{
+    const old=api.getState(), data=api.defaults();
+    data.history=structuredClone(base);
+    data.settings.loadLinks=data.history.map(s=>{
+      const e=s.exercises[0];e.variant="";e.workingSets.forEach(t=>t.variant="");
+      return {session:s.id,source:e.id,equipment:"",target:e.id,label:"Barra"};
+    });
+    api.setState(data);
+    const query=()=>rec(api.referenceHistory());
+    assert.equal(query().kind,"hold");assert.equal(query().targets[0].weight,60);
+    data.history[1]=base[1];
+    assert.equal(query().kind,"hold");
+    data.history[1]=entry(a,0,"2026-04-02",60,8);
+    assert.equal(query().kind,"hold");assert.equal(query().targets[0].reps,8);
+    api.setState(old);
+  });
+  check("C intermedia parcial, incompleta, omitida con datos, distinta o exigente frena A sin perder su referencia",()=>{
+    for (const edit of [e=>e.workingSets[0].completed=false,e=>e.workingSets[0].reps="",
+      e=>e.status="skipped",e=>e.workingSets[0].weight="50",e=>e.workingSets[0].actualRir="0"]) {
+      const other=entry(c,1,"2026-03-29",60,12);
+      edit(other.exercises[1]);
+      const hist=[entry(a,2,"2026-03-22",60,12),other,entry(a,2,"2026-04-02",60,12)];
+      const goal=I.suggest(hist[0].exercises[2],hist,config,{},today);
+      assert.equal(goal.kind,"hold");assert.equal(goal.targets[0].weight,60);assert.ok(goal.summary);
+    }
+  });
+  check("Referencia vinculada reversible, RIR ausente, papelera, enlaces huérfanos y copia sin mutaciones",()=>{
+    const old=api.getState(), data=api.defaults(), session=entry(a,0,"2026-03-31",42,8,"",""), ex=session.exercises[0];
+    ex.id="press-inclinado";
+    data.history=[session];
+    const original=JSON.stringify(session);
+    data.settings.loadLinks=[{source:ex.id,session:session.id,equipment:"",target:exercise.id,label:"Barra"}];
+    api.setState(data);
+    assert.equal(rec(api.referenceHistory()).targets[0].weight,42);
+    assert.equal(rec(api.referenceHistory()).kind,"hold");
+    assert.equal(I.exposures(api.referenceHistory(),exercise.id,"Máquina 7").length,0);
+    assert.equal(JSON.stringify(session),original);
+    data.history=[];data.settings.recycle=[session];assert.equal(api.storage.validate(data).settings.recycle.length,1);
+    assert.equal(api.referenceHistory().length,0);
+    data.settings.recycle=[];assert.equal(api.storage.import(api.storage.export(data)).history.length,0);
+    data.history=[session];data.settings.loadLinks=[];
+    assert.equal(rec(api.referenceHistory()).targets,undefined);
+    api.setState(old);
+  });
+  check("Tendencias por días, descarga con fatiga, informe y récord semanal",()=>{
+    const sessions=Array.from({length:9},(_,i)=>entry(a,0,"2026-03-"+(20+i),60,10));
+    const t=rec(sessions).trend;
+    assert.equal(t.n,8);assert.equal(t.status,"Estable");assert.equal(t.confidence,"alta");
+    sessions.at(-2).exercises[0].workingSets[0].reps="9";
+    sessions.at(-1).exercises[0].workingSets[0].reps="8";
+    assert.match(rec(sessions,{fatigue:"Alta"}).text,/descarga/);
+    sessions.push(entry(a,0,"2026-04-04",62.5,8));
+    const report=api.weeklyReport(sessions,[],"2026-03-30",today);
+    assert.equal(report.sessions,1);assert.equal(report.sets,3);
+    assert.match(report.highlights[0],/Récord/);
+  });
+  check("Press plano: tres A a 60×12, C intermedia no suplanta A, protección 48 h y RIR",()=>{
+    const savedState=api.getState();
+    const hist=["2026-03-19","2026-03-23","2026-03-27"].map(date=>entry(a,2,date,60,12));
+    const other=entry(c,1,"2026-04-01",60,12);
+    api.setState({...api.defaults(),history:[other,...hist]});
+    const query=date=>api.progression(hist[0].exercises[2],Date.parse(date+"T10:00:00Z"));
+    const next=query(today);
+    assert.equal(next.kind,"raise");assert.equal(next.trend.n,3);
+    assert.deepEqual(plain(next.targets),Array(2).fill({weight:62.5,reps:8}));
+    assert.equal(query("2026-04-02").kind,"hold");
+    assert.deepEqual(plain(query("2026-04-02").targets),Array(2).fill({weight:60,reps:8}));
+    other.exercises[1].workingSets[0].actualRir="";
+    assert.equal(query(today).targets,undefined);
+    api.setState(savedState);
+  });
   check("Madrid: medianoche, DST de marzo/octubre, lunes ISO, febrero bisiesto y cambio de año",()=>{
     assert.equal(I.dateKey("2026-03-29T22:01:00Z"),"2026-03-30");
     assert.equal(I.dateKey("2026-10-25T22:30:00Z"),"2026-10-25");

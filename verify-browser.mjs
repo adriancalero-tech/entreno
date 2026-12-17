@@ -7,17 +7,21 @@ import { pathToFileURL } from "node:url";
 const entry = process.env.PLAYWRIGHT_ENTRY;
 const { chromium } = await import(entry ? pathToFileURL(entry).href : "playwright-core");
 const files = new Map([["/", ["index.html","text/html"]], ["/app.js", ["app.js","text/javascript"]], ["/styles.css", ["styles.css","text/css"]]]);
-for (const file of ["insights.js","views.js"]) files.set("/"+file,[file,"text/javascript"]);
+files.set("/index.html",files.get("/"));
+for (const file of ["insights.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
+let revision="6.0";
 const server = createServer(async (req, res) => {
-  const file = files.get(req.url.split("?")[0]);
+  if(req.url==="/probe"){res.writeHead(200,{"Content-Type":"text/html"});res.end("probe");return;}
+  const file = req.url.startsWith("/entreno/") && files.get(req.url.split("?")[0].slice(8));
   if (!file) { res.writeHead(req.url === "/favicon.ico" ? 204 : 404); res.end(); return; }
   try {
-    const bytes = await readFile(new URL(file[0], import.meta.url));
+    let bytes = await readFile(new URL(file[0], import.meta.url));
+    if(revision!=="6.0" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("6.0",revision);
     res.writeHead(200, {"Content-Type":file[1]+"; charset=utf-8"}); res.end(bytes);
   } catch { res.writeHead(500); res.end(); }
 });
 await new Promise((resolve,reject) => server.once("error",reject).listen(0,"127.0.0.1",resolve));
-const origin = "http://127.0.0.1:" + server.address().port;
+const origin = "http://127.0.0.1:" + server.address().port+"/entreno/";
 
 async function scenario(browser, width, height) {
   const mobile = width < 600;
@@ -243,6 +247,7 @@ async function adaptiveScenario(browser,width,height) {
     assert.match(await ex.locator(".progress-note").innerText(),/molestia articular/);
     assert.equal(await ex.locator('[data-action="accept-load"]').count(),0);
     assert.equal(await ex.locator(".load-suggestion").count(),0);
+    assert.equal(await ex.locator(".repeat").count(),0);
     await page.locator(".compact > summary").click();await page.locator('[data-well="pain"]').selectOption("Ninguna");await press("Guardar recuperación");
     const working=ex.locator(".set-card").first();
     await working.locator('[data-field="weight"]').fill("58");
@@ -290,13 +295,137 @@ async function adaptiveScenario(browser,width,height) {
   } finally {await context.close();}
 }
 
+async function flexibleScenario(browser,width,height){
+  const mobile=width<600, context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile});
+  const page=await context.newPage(),errors=[];
+  page.on("pageerror",err=>errors.push(err.message));
+  page.setDefaultTimeout(7500);
+  const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")));
+  const tap=async loc=>mobile?loc.tap():loc.click();
+  const press=name=>tap(page.getByRole("button",{name,exact:true}));
+  const card=letter=>page.locator('.day-card[data-day="3p1-'+letter+'"]');
+  const fit=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  try {
+    await page.goto(origin);
+    await page.waitForFunction(()=>navigator.serviceWorker.controller);
+    assert.equal(await page.locator(".day-card").count(),4);
+    await fit();
+    if (process.env.ENTRENO_SHOTS && [1280,390].includes(width))
+      await page.screenshot({path:process.env.ENTRENO_SHOTS+"/inicio"+width+".png"});
+    await tap(card("c"));
+    await press("COMENZAR ENTRENAMIENTO");
+    assert.equal((await state()).activeSession.dayId,"3p1-c");
+    await press("CANCELAR ENTRENAMIENTO");
+    await page.locator("#modal").getByRole("button",{name:"CANCELAR ENTRENAMIENTO"}).click();
+    assert.equal((await state()).history.length,0);
+    await tap(card("b"));await press("COMENZAR ENTRENAMIENTO");
+    await context.setOffline(true);
+    await page.reload();
+    await page.locator(".pace summary").click();
+    await page.locator("[data-plate]").fill("62.5");
+    assert.match(await page.locator(".pace output").innerText(),/20 kg.*1,25 kg/);
+    const first=page.locator(".set-card").first();
+    await first.locator('[data-field="weight"]').fill("80");
+    await tap(first.locator('[data-action="step-up"][data-input="weight"]'));
+    await tap(first.locator('[data-action="step-up"][data-input="reps"]'));
+    await tap(first.locator('[data-action="toggle-set"]'));
+    await press("OMITIR");
+    const second=page.locator(".set-card").nth(1);
+    await tap(second.locator(".repeat"));
+    assert.deepEqual((await state()).activeSession.exercises[0].workingSets.map(t=>[t.weight,t.reps,t.completed]),[["85","5",true],["85","",false]]);
+    await fit();
+    await press("PAUSAR ENTRENAMIENTO");await page.reload();
+    await tap(card("d"));
+    assert.equal(await page.locator('[data-action="start-session"]').count(),0);
+    await tap(page.locator('[data-action="resume-session"]'));
+    await press("FINALIZAR ENTRENAMIENTO");await press("GUARDAR PARCIAL");
+    assert.deepEqual((await state()).history.map(s=>s.dayId),["3p1-b"]);
+    await page.getByRole("button",{name:"VER ENTRENAMIENTO C"}).waitFor();
+    await context.setOffline(false);
+    await press("Historial");
+    await page.locator(".history-item summary").first().click();
+    await press("ELIMINAR SESIÓN");await press("MOVER A PAPELERA");
+    assert.equal((await state()).history.length,0);
+    await page.locator(".archive summary").click();await press("Restaurar sesión");await press("RESTAURAR");
+    assert.equal((await state()).history.length,1);
+    await press("Evolución");
+    await page.locator(".body-log summary").click();
+    await page.locator("[data-metric=kg]").fill("75.5");await press("Guardar seguimiento");
+    assert.equal((await state()).settings.measurements[0].kg,75.5);
+    await fit();
+    if(width===390)await albumAndUpdate(page,context,press);
+    assert.deepEqual(errors,[]);
+  } finally {revision="6.0";await context.close();}
+}
+
+async function albumAndUpdate(page,context,press) {
+  await page.locator(".album summary").click();
+  const jpg=await page.evaluate(()=>document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]);
+  await page.locator("[data-photo]").setInputFiles({name:"sample.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpg,"base64")});
+  await page.locator(".photos img").waitFor();
+  const download=page.waitForEvent("download");
+  await press("Exportar álbum");
+  const album=JSON.parse(await readFile(await (await download).path()));
+  const photo=album.photos[0];
+  const send=async photos=>page.locator("[data-album]").setInputFiles({name:"album.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...album,photos}))});
+  await send([{...photo,id:"valid"}, {...photo,id:"bad",data:"invalid"}]);
+  await page.locator("#toast").filter({hasText:"no válidos"}).waitFor();
+  await send([{...photo,id:"valid"},photo]);
+  await page.locator("#toast").filter({hasText:"ya existen"}).waitFor();
+  await send([{...photo,id:"valid"}]);
+  await page.locator(".photos img").nth(1).waitFor();
+  assert.equal(await page.locator(".photos img").count(),2);
+  const old=await page.evaluate(()=>localStorage.getItem("entreno.data"));
+  const legacy=JSON.parse(old);
+  const squat=legacy.history[0].exercises[0];
+  squat.variant="";
+  for(const set of squat.workingSets)delete set.variant;
+  await page.evaluate(data=>localStorage.setItem("entreno.data",JSON.stringify(data)),legacy);
+  await page.reload();await press("Evolución");
+  await page.locator(".mappings summary").click();
+  await page.locator("[data-label]").fill("Barra libre");
+  await press("Confirmar asociación");await press("CONFIRMAR");
+  const linked=await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")));
+  assert.deepEqual(linked.history,legacy.history);
+  assert.equal(linked.settings.loadLinks.length,1);
+  assert.equal(await page.locator("[data-feature=variant]").inputValue(),"barra libre");
+  await press("Desvincular");await press("CONFIRMAR");
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).settings.loadLinks),[]);
+  await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),old);
+  await page.reload();
+  revision="6.1";
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
+  await page.evaluate(async()=>{
+    const r=await navigator.serviceWorker.ready;
+    for(let i=0;i<100 && !r.waiting;i++) await new Promise(resolve=>setTimeout(resolve,100));
+    if(!r.waiting)throw Error("La actualización no quedó en espera");
+  });
+  assert.match(await page.locator("script").first().getAttribute("src"),/6\.0/);
+  await page.close();
+  const waitPage=await context.newPage();
+  await waitPage.goto(new URL("/probe",origin).href);
+  await waitPage.evaluate(async()=>{
+    const reg=await navigator.serviceWorker.getRegistration("/entreno/");
+    for(let i=0;i<100;i++) {
+      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-6.0")) && await caches.has("entreno-3p1-static-6.1"))return;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw Error("No hubo relevo de caché: "+await caches.keys());
+  });
+  const response=await waitPage.goto(origin);
+  assert.ok(response.fromServiceWorker());
+  assert.match(await waitPage.locator("script").first().getAttribute("src"),/6\.1/);
+  assert.equal(await waitPage.evaluate(()=>localStorage.getItem("entreno.data")),old);
+}
+
 try {
   const onlyPlanning = process.argv.includes("--planning-only");
   const channels = process.argv.slice(2).filter(arg => arg !== "--planning-only");
   for (const channel of channels.length ? channels : ["chrome","msedge"]) {
     const browser = await chromium.launch({ channel, headless:true, chromiumSandbox:true });
     try {
-      for (const [width,height] of [[1280,800],[375,812],[390,844],[430,932]]) {
+      for (const [width,height] of [[390,844],[1280,800],[375,812],[430,932]]) {
+        if (!onlyPlanning) await flexibleScenario(browser,width,height);
         if (!onlyPlanning) await scenario(browser,width,height);
         await planningScenario(browser,width,height);
         if (!onlyPlanning) await adaptiveScenario(browser,width,height);

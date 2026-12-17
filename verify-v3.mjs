@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { webcrypto } from "node:crypto";
+import { webcrypto,createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { verifyInsights } from "./verify-insights.mjs";
@@ -69,10 +69,11 @@ const context = vm.createContext({
   }
 });
 
-let source = ["insights.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+let source = ["insights.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 source = source.replace(/\nrender\(\);\s*$/, "");
 source += `
 globalThis.api = {
+  referenceHistory,weeklyReport,weeklyWeights,plates,changeArchive,checkedSettings,resetCurrent,archivePanel,
   workoutProgram: legacyProgram, currentProgram: workoutProgram, Insights, defaults, storage, normalizeSession, createSession, progression,
   completedSetCount, totalSetCount, programWarmups, renderHistoryExercise, renderExercise, suggestedWarmupWeight,
   toggleWarmup, skipWarmup, recoverWarmup, toggleSet, skipExercise, recoverExercise,
@@ -353,6 +354,10 @@ function finishDay(day) {
 }
 check("Cancelar conserva A; finalizar una parcial guarda una vez y avanza a B", () => {
   api.startDay(b.id);
+  assert.equal(api.getState().activeSession.dayId,b.id);
+  api.startDay(c.id);
+  assert.equal(api.getState().activeSession.dayId,b.id);
+  api.cancelActiveSession();
   assert.equal(api.getState().activeSession,null);
   api.startDay(a.id);
   api.cancelActiveSession();
@@ -375,9 +380,21 @@ check("Completar A, B y C con pausas, recargar y elegir D", () => {
   api.setState(api.storage.import(api.storage.export(api.getState())));
   finishDay(b);
   finishDay(c);
-  assert.equal(api.cycleState().completed,3);
+  assert.equal(api.cycleState().next.id,d.id);
   finishDay(d);
   assert.equal(api.cycleState().next.id,a.id);
+});
+check("Elegir C directamente, pausar, recargar y finalizar solo C sin inventar A ni B",()=>{
+  api.setState(api.defaults());
+  api.startDay(c.id);
+  completeInput(api.getState().activeSession.exercises[0].workingSets[0]);
+  api.toggleSet(0,0);api.pauseSession();api.setState(api.storage.load());
+  api.startDay(a.id);assert.equal(api.getState().activeSession.dayId,c.id);
+  api.resumeSession();api.finishSession();
+  assert.deepEqual(Array.from(api.getState().history,s=>s.dayId),[c.id]);
+  assert.equal(api.cycleState().next.id,d.id);
+  assert.doesNotMatch(element("#main-content").innerHTML,/3\/3 sesiones/);
+  api.setState(api.defaults());
 });
 check("Omitir D tras C persiste sin crear una sesión", () => {
   finishDay(a); finishDay(b); finishDay(c);
@@ -689,6 +706,60 @@ check("Referencia unilateral: cero kg, RIR cero, ambos lados y equipo escapado",
 });
 
 verifyInsights(api,check,saved);
+check("Medidas, medias, discos, sesión 5.2 y preservación de ajustes",()=>{
+  const data={...api.defaults(),activeSession:api.createSession(b)};
+  Object.assign(data.settings,{thirdSquatSet:true,optionalSkippedAfter:"older",variantSteps:{"3p1-plano|barra":1.25},customFlag:"ok"});
+  const original=JSON.stringify(data);
+  assert.deepEqual(JSON.parse(api.storage.export(api.storage.import(original))),JSON.parse(original));
+  assert.equal(api.weeklyWeights([{date:"2026-03-02",kg:75},{date:"2026-03-04",kg:76}])[0].value,75.5);
+  assert.match(api.plates(62.5,20),/20 kg.*1,25 kg/);
+  assert.match(api.plates(62,20),/No exacto/);
+  for(const schemaVersion of [1,2,3,4,5])assert.throws(()=>api.storage.validate({...api.defaults(),schemaVersion,settings:{measurements:[{date:"ayer",kg:-1}]}}),/Medidas/);
+});
+check("Papelera: última e intermedia, activa, D omitida, copia antes de limpiar y al importar",()=>{
+  const old=api.getState(), now=Date.now();
+  const history=[c,b,a].map((day,i)=>loggedSession(day,now-i*86400000,0));
+  const data={...api.defaults(),history,activeSession:api.createSession(a)};
+  data.settings.optionalSkippedAfter=history[0].id;
+  data.settings.measurements=[{date:"2026-03-02",kg:72}];
+  api.setState(data);
+  api.changeArchive(history[0].id,false);
+  assert.equal(api.cycleState().next.id,c.id);
+  api.changeArchive(history[0].id,true);
+  assert.equal(api.cycleState().next.id,a.id);
+  api.changeArchive(history[1].id,false);
+  api.changeArchive(history[1].id,true);
+  assert.deepEqual(Array.from(api.getState().history,s=>s.id),Array.from(history,s=>s.id));
+  assert.equal(api.getState().activeSession.id,data.activeSession.id);
+  api.changeArchive(history[1].id,false);
+  const raw=saved.get("entreno.data");
+  assert.equal(JSON.parse(raw).settings.recycle.length,1);
+  api.resetCurrent();
+  assert.ok(api.storage.save(api.storage.validate({...api.defaults(),schemaVersion:4}),true));
+  const key=[...saved].find(([k,v])=>v===raw && k.startsWith("entreno.backup.before-import"))[0];
+  assert.ok(api.backupButtons().includes(key));
+  api.setState(old);
+});
+check("Fallo de cuota en seguimiento permite continuar registrando la sesión",()=>{
+  const data={...api.defaults(),activeSession:api.createSession(b)};
+  api.setState(data);api.storage.save(data);
+  const raw=api.storage.lastRaw, previous=context.localStorage.setItem;
+  context.localStorage.setItem=()=>{throw Object.assign(Error("Límite"),{name:"QuotaExceededError"});};
+  try {assert.equal(api.checkedSettings({measurements:[{date:"2026-04-04",kg:71}]}),false);}
+  finally {context.localStorage.setItem=previous;}
+  assert.equal(api.storage.lastRaw,raw);assert.equal(api.storage.readError,"");assert.equal(api.getState(),data);
+  completeInput(data.activeSession.exercises[0].workingSets[0]);api.toggleSet(0,0);
+  assert.equal(api.completedSetCount(api.storage.load().activeSession),1);
+  api.stopTimer(false);
+});
+check("Identidad completa del programa 3+1 y precaché de la versión",()=>{
+  assert.equal(createHash("sha256").update(JSON.stringify(api.currentProgram)).digest("hex"),"c45cbc7146846518db5fc2d3dffe221e7402dec2fae2a4e9bef22eb9339a1434");
+  const contents=file=>readFileSync(new URL(file,import.meta.url),"utf8");
+  const urls=Array.from(contents("index.html").matchAll(/(?:src|href)="([^"]+\?v=[^"]+)"/g),m=>m[1]);
+  const sw=contents("sw.js");
+  const version=sw.match(/const version="([^"]+)"/)[1];
+  assert.deepEqual(urls,JSON.parse(sw.match(/const resources=(\[.*?\])/)[1]).map(f=>f+"?v="+version));
+});
 // Solo lectura: los archivos opcionales se comparan en memoria y nunca se escriben.
 for (const [i, file] of process.argv.slice(2).entries()) {
   const raw = readFileSync(file, "utf8").replace(/^\uFEFF/,"");

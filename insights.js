@@ -114,7 +114,7 @@ const Insights = (() => {
         const end=Date.parse(s.finishedAt);
         if ((rows.length || includeIncomplete && sets.length) && Number.isFinite(end)) {
           const at=sets.reduce((latest,set)=>{const t=Date.parse(set.completedAt);return Math.max(latest,Number.isFinite(t)&&t<=end?t:end);},-Infinity);
-          out.push({date:dateKey(at),at,rows,ex,full:rows.length===ex.workingSets.length});
+          out.push({date:dateKey(at),at,rows,ex,linked:sets.some(t=>t.linked===true),full:rows.length===ex.workingSets.length});
         }
       }
     }
@@ -146,8 +146,59 @@ const Insights = (() => {
   const tooHard=(r,set)=>r.reps<set.minReps || effortMiss(r,set);
   const withinRange=(reps,set)=>Math.min(set.maxReps,Math.max(set.minReps,reps));
   const flatTargets=(ex,weight)=>ex.workingSets.map(set=>({weight,reps:set.minReps}));
+  function trend(ex,evidence) {
+    const last=evidence.at(-1), weight=last?.rows[0]?.weight;
+    const series=[],dates=new Set();
+    for (const p of evidence.slice().reverse()) {
+      if (p.linked || !samePlan(p,ex) || !weight || !p.rows.every(r=>r.weight===weight) || dates.has(p.date)) continue;
+      if (series.length && days(p.date,series[0].date)>21) break;
+      series.unshift(p);dates.add(p.date);
+      if (series.length===8) break;
+    }
+    const totals=series.map(p=>p.rows.reduce((n,r)=>n+r.reps,0));
+    const n=totals.length, delta=n?totals.at(-1)-totals[0]:0;
+    const recent=totals.slice(-3);
+    const status=n<2?"Sin tendencia":n>=3 && recent.every(v=>v===recent[0])?"Estable":
+      n>=3 && recent[0]>recent[1] && recent[1]>recent[2] || delta<0?"En descenso":delta>0?"Progresando":"Variable";
+    const known=series.filter(p=>p.rows.every(r=>r.rir!==null)).length;
+    const confidence=known!==n||n<2?"baja":n>=4?"alta":"media";
+    const asymmetry=last?.rows.reduce((max,r)=>r.right==null?max:Math.max(max,Math.abs(r.left-r.right)),0);
+    return {n,status,confidence,delta,asymmetry,weight};
+  }
   function suggest(ex,history,settings,well,today=dateKey(),overlap=null) {
     const evidence=exposures(history,ex.id,ex.variant,true).filter(p=>p.date<=today);
+    const matching=evidence.filter(p=>samePlan(p,ex));
+    const last=matching.at(-1), previous=matching.at(-2);
+    const stats=trend(ex,matching);
+    const from=previous||last;
+    const bridge=from && evidence.slice(evidence.indexOf(from)+1).filter(p=>!samePlan(p,ex));
+    const compatible=p=>p.full && p.rows.every((r,i)=>{
+      const set=p.ex.workingSets[i], goal=parseInt(set.targetRir,10);
+      return r.weight===last.rows[0].weight && r.rir!==null && r.rir>=goal && r.reps>=set.minReps && r.reps<=set.maxReps;
+    });
+    // Los borradores omitidos nunca cuentan como trabajo, pero no dan luz verde a una subida.
+    const skipped=from && history.some(s=>Date.parse(s.finishedAt)>from.at && dateKey(s.finishedAt)<=today &&
+      s.exercises.some(e=>e.id===ex.id && e.status==="skipped" && e.workingSets.some(t=>
+        variant(t.variant??e.variant)===variant(ex.variant) &&
+        (t.completed || [t.weight,t.reps,t.repsRight,t.actualRir].some(v=>v!=null && v!=="")))));
+    const linked=from && evidence.slice(evidence.indexOf(from)).some(p=>p.linked);
+    const blocked=skipped || linked || bridge?.some(p=>!compatible(p));
+    const plan=decide(ex,blocked || !last ? evidence : matching,settings,well,today,overlap);
+    if (blocked && (plan.kind==="raise"||plan.kind==="reps")) {
+      const targets=last.rows.map((r,i)=>({weight:r.weight,reps:withinRange(r.reps,ex.workingSets[i])}));
+      return {...plan,kind:"hold",weight:targets[0].weight,targets,
+        text:linked?"Peso vinculado: úsalo como referencia sin aumentar kilos ni repeticiones.":
+          "Hay trabajo intermedio no comparable. Conserva la última referencia sin subir."};
+    }
+    if (stats.n && !blocked) {
+      if (days(last.date,today)>21) stats.confidence="baja";
+      plan.trend=stats;
+      if (stats.status==="En descenso" && well?.fatigue==="Alta" && !jointWarning(well))
+        plan.text+=" Valora una descarga temporal si la fatiga persiste.";
+    }
+    return plan;
+  }
+  function decide(ex,evidence,settings,well,today,overlap) {
     const last=evidence.at(-1), previous=evidence.at(-2);
     const warn=caution(well,ex.group==="lower");
     const hold=(text,extra={})=>({kind:"hold",text,...extra});
@@ -163,7 +214,7 @@ const Insights = (() => {
     const top=p=>comparable(p) && p.rows.every((r,i)=>r.reps>=ex.workingSets[i].maxReps && r.rir!==null && /^\d/.test(ex.workingSets[i].targetRir) && r.rir>=parseInt(ex.workingSets[i].targetRir,10));
     const repsTotal=p=>p.rows.reduce((n,r)=>n+r.reps,0);
     const consecutive=previous && days(previous.date,last.date)>0 && days(previous.date,last.date)<=21;
-    const paired=consecutive && comparable(last) && comparable(previous);
+    const paired=consecutive && !previous.linked && !last.linked && comparable(last) && comparable(previous);
     const falling=paired && repsTotal(last)<repsTotal(previous);
     if (paired) bits.delta=repsTotal(last)-repsTotal(previous);
     if (warn) return hold((falling?"Han bajado las repeticiones a igual carga. ":"")+warn+" Mantén o reduce el esfuerzo según te encuentres.",bits);
@@ -177,6 +228,7 @@ const Insights = (() => {
       return hold("Usaste distintos pesos. Repite la referencia de cada serie sin subir.",{...bits,targets});
     }
     const base={...bits,weight,targets};
+    if (last.linked && !hard(last)) return hold("Peso vinculado: solo referencia. Registra el equipo en las próximas sesiones para progresar.",base);
     if (hard(last) && paired && hard(previous)) {
       const lower=shifted(weight,step,-1);
       return lower===null ? hold("Dos sesiones por debajo del rango o del RIR. Revisa la carga sin forzar; el salto disponible supera el 5 %.",bits)
@@ -282,5 +334,5 @@ const Insights = (() => {
     }
     return stats;
   }
-  return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,jointWarning,suggest,forSession,loadStep,primary,aggregate};
+  return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,jointWarning,suggest,forSession,loadStep,primary,aggregate,trend};
 })();
