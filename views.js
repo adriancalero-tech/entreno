@@ -88,6 +88,14 @@ function homeInsights(next) {
     ${state.activeSession?"":`<details><summary>Objetivos para ${next.letter} · ${refs.length}</summary>${refs.length?`<p class="small">Primera serie si repites el equipo indicado.</p><ul class="goal-list">${refs.join("")}</ul>`:'<p class="small">Por ahora no hay objetivos de carga. Elige el equipo y registra tus efectivas para recibir propuestas.</p>'}</details>`}</section>${wellnessForm()}`;
 }
 const untouched = set => !set.completed && ["weight","reps","repsRight","actualRir"].every(k=>set[k]==null || set[k]==="");
+function personalNote({personal:p,jump}) {
+  if (!p && !jump) return "";
+  const pace=p && (p.pace===0?"ritmo estable":"cambio medio: "+(p.pace>0?"+":"")+fmtN(p.pace)+" reps por sesión");
+  return `<div class="personal small">
+    ${p?`<b>Tu patrón · ${p.n} días a ${kgText(p.weight)}</b><br>${p.typical.join(" / ")} reps habituales · ${pace}`:""}
+    ${jump?`<p>Salto a ${kgText(jump.weight)}: ${jump.met} de ${jump.tried} intentos con reps y RIR suficientes.</p>`:""}
+  </div>`;
+}
 function suggestionCard(ex,index) {
   const s=progression(ex);
   const i=ex.workingSets.findIndex(set=>!set.completed);
@@ -96,7 +104,7 @@ function suggestionCard(ex,index) {
   const label={raise:"Valora subir",reps:"Suma una repetición",reduce:"Valora bajar",live:"Según tu última serie",hold:"Mantén la carga",none:"Falta una referencia"};
   const title=goal?label[s.kind]:"Orientación";
   const equipment=!Insights.identified(ex.variant) && ex.workingSets.every(untouched)?recentEquipment(ex.id)[0]:null;
-  const conditional=equipment?progression({...ex,variant:equipment}):null;
+  const conditional=equipment?progression({...ex,variant:equipment},Date.now(),true):null;
   const action=!goal?"":untouched(set)
     ? `<button class="button full" data-action="accept-load" data-weight="${goal.weight}" data-exercise="${index}" data-set="${i}" data-equipment="${escapeHtml(ex.variant)}">Usar ${kgText(goal.weight)} en S${i+1}</button>`
     : `<button class="button full secondary" disabled>S${i+1} en edición</button>`;
@@ -105,7 +113,7 @@ function suggestionCard(ex,index) {
   return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}">
     <strong>${title}</strong>
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
-    <p>${escapeHtml(s.text)}</p>${trendText(s.trend)}
+    <p>${escapeHtml(s.text)}</p>${personalNote(s)}${trendText(s.trend)}
     ${conditional?.targets?.[i] && untouched(set)?`<p class="small"><b>Si repites ${escapeHtml(equipment)}:</b> ${kgText(conditional.targets[i].weight)} × ${conditional.targets[i].reps}. Confirma el equipo de hoy arriba.</p>`:""}
     ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}
     ${goal?`${action}<small>Solo se copia el peso en una serie vacía.</small>`:""}
@@ -114,12 +122,22 @@ function suggestionCard(ex,index) {
 function refreshCoach(control,ex) {
   const repeat=control.closest?.(".set-card")?.querySelector(".repeat");
   if (repeat) repeat.disabled=!untouched(ex.workingSets[Number(control.dataset.set)]);
+  const set=ex.workingSets[Number(control.dataset.set)];
+  // Corregir una efectiva ya confirmada puede cambiar también las cargas restantes.
+  if (set.completed) {
+    for (const card of main.querySelectorAll(".exercise-card")) {
+      const index=Number(card.dataset.exercise);
+      if (index!==Number(control.dataset.exercise)) replaceCoach(card.querySelector(".coach"),state.activeSession.exercises[index],index);
+    }
+  }
   const panel=control.closest?.(".exercise-card")?.querySelector(".coach");
   if (!panel) return;
-  const set=ex.workingSets[Number(control.dataset.set)];
   const button=panel.querySelector('[data-action="accept-load"]');
   if (!set.completed && Number(button?.dataset.set)!==Number(control.dataset.set) && !untouched(set)) return;
-  const index=Number(control.dataset.exercise);
+  replaceCoach(panel,ex,Number(control.dataset.exercise));
+}
+function replaceCoach(panel,ex,index) {
+  if (!panel) return;
   // Solo cambia la recomendación. Conserva el foco y el ajuste de salto en edición.
   const options=panel.querySelector("details");
   const next=document.createElement("template");
@@ -144,6 +162,52 @@ function agendaAdvice(p) {
   return [!expected.includes(p.dayId)?"Esta fecha no sigue la secuencia prevista. El orden real solo avanza al finalizar un entrenamiento.":"",
     hits.length?"Posible solapamiento con "+hits.join("; ")+". Son fechas sin hora: orienta la separación hacia 48–72 h según tu recuperación.":""].filter(Boolean).map(s=>`<p class="pre-session-note recovery-note">${escapeHtml(s)}</p>`).join("");
 }
+function weekPanel(today) {
+  const {intro}=recoveryPlan({exercises:[]});
+  const dates=Array.from({length:7},(_,i)=>Insights.plus(today,i));
+  const choices=dates.map(date=>{
+    const plan=state.plans.find(p=>p.date===date);
+    const trained=state.history.some(s=>s.finishedAt && Insights.sessionDate(s)===date);
+    const label=fmtDay(date,{weekday:"short",day:"numeric",month:"short"});
+    return `<label class="slot"><span>${label}</span>${trained||plan
+      ?`<small>${trained?"Entreno registrado":dayLabel(plan.dayId)}</small>`
+      :`<select data-slot="${date}"><option value="0">No disponible</option>${[30,45,60,75,90,120,360].map(n=>opt(n,n===360?"Sin límite":n+" min",0)).join("")}</select>`}</label>`;
+  }).join("");
+  return `<details class="panel compact smart-week" data-week="${today}"><summary>Organizar mis próximos 7 días<small>Según tu tiempo, tu ciclo y los descansos</small></summary>
+    ${state.activeSession?'<p class="small">Termina o cancela la sesión abierta para calcular la semana con el ciclo actualizado.</p>':`
+    <p class="small">Elige cuándo puedes entrenar. Los planes guardados se respetan. Si faltas un día, vuelve a calcular con las fechas libres.</p>
+    ${choices}
+    ${intro?'<p class="small muted">Primeras cuatro semanas: solo se proponen A, B y C. D sigue disponible manualmente.</p>':
+      '<label class="allow-d"><input type="checkbox" data-optional> Incluir D si hay margen</label>'}
+    <button class="button full secondary" data-action="preview-week">Proponer semana</button>
+    <div data-preview aria-live="polite"></div>`}</details>`;
+}
+function handleWeek(button,today) {
+  const panel=button.closest("[data-week]");
+  if (!panel || state.activeSession || panel.dataset.week!==today) {
+    renderCalendar();notify("La situación ha cambiado. Revisa las fechas.");return;
+  }
+  const slots=Object.fromEntries([...panel.querySelectorAll("[data-slot]")].map(s=>[s.dataset.slot,Number(s.value)]));
+  const out=panel.querySelector("[data-preview]");
+  const optional=!!panel.querySelector("[data-optional]")?.checked;
+  const {intro}=recoveryPlan({exercises:[]});
+  const {added,reasons}=Insights.week({today,next:cycleState().next.id,history:state.history,plans:state.plans,
+    slots,optional,intro,well:todayWellness(),now:Date.now()});
+  const signature=JSON.stringify(added);
+  if (button.dataset.action==="add-week" && added.length && out.dataset.signature===signature) {
+    const plans=added.map(({date,dayId})=>({id:uid(),date,dayId}));
+    if (replaceFeatureState({...state,plans:[...state.plans,...plans]})) {
+      uiPlan.date=plans[0].date;renderCalendar();notify("Agenda actualizada. El ciclo y el historial no cambian.");
+    }
+    return;
+  }
+  out.dataset.signature=signature;
+  out.innerHTML=added.length?`<h3>Tu propuesta</h3>${added.map(p=>`<div class="week-pick"><span>${fmtDay(p.date,{weekday:"short",day:"numeric",month:"short"})} · ≈${p.minutes} min${p.estimated?"*":""}</span><b>${dayLabel(p.dayId)}</b>
+    ${p.close?'<small>Dos fechas de diferencia con trabajo coincidente. Revisa las horas.</small>':""}</div>`).join("")}
+    <p class="small muted">${added.some(p=>p.estimated)?"* 60 min sin duración histórica. ":""}Fechas sin hora: comprueba que tienes unas 48–72 h entre estímulos coincidentes. D es opcional.</p>
+    <button class="button full" data-action="add-week">Añadir a mi agenda (${added.length})</button>`
+    :`<p class="small">${Object.values(slots).some(Boolean)?"No hay hueco para la siguiente sesión. Revisa "+(reasons.join(", ")||"los planes existentes")+". Puedes planificar manualmente.":"Elige al menos un día disponible."}</p>`;
+}
 function renderCalendar() {
   setHeader("AGENDA","PLAN FLEXIBLE");
   const key=uiPlan.date,today=Insights.dateKey(),monthly=uiPlan.view==="month";
@@ -164,6 +228,7 @@ function renderCalendar() {
     <div class="period-nav"><button data-action="cal-prev" aria-label="Periodo anterior">←</button><button data-action="cal-today">Hoy</button><button data-action="cal-next" aria-label="Periodo siguiente">→</button></div>
     <div class="cal-grid">${["L","M","X","J","V","S","D"].map(d=>"<small>"+d+"</small>").join("")}${Array.from({length:size},(_,i)=>calendarDay(Insights.plus(start,i),byDate,plans)).join("")}</div>
     <p class="small muted">✓ Completa · ◐ Parcial · A/B/C/D Plan · – Descanso. Sin marca: sin registro.</p></section>
+    ${weekPanel(today)}
     <section class="panel"><p class="eyebrow">DÍA SELECCIONADO</p><h2>${fmtDay(key,{weekday:"long",day:"numeric",month:"long"})}</h2>
     ${entries.map(s=>`<p><strong>${escapeHtml(s.dayName)}</strong> · ${sessionResult(s)==="complete"?"Completa":"Parcial"}<br><small>${Insights.count(s)} series efectivas · ${escapeHtml(formatDate(s.startedAt))}</small></p>`).join("")||'<p class="muted small">Ninguna sesión registrada en esta fecha.</p>'}
     ${p?`<p><strong>Plan:</strong> ${dayLabel(p.dayId)}${matched?" · realizada":""}</p>`:""}
@@ -189,6 +254,33 @@ function plot(points,label,unit) {
 }
 const metricNames={weight:"Carga máxima registrada",reps:"Reps a carga fija",volume:"Volumen comparable",estimate:"1RM estimada"};
 const rowText=r=>fmtN(r.weight)+" kg × "+(r.right===null?r.reps:r.left+" izq. / "+r.right+" der.");
+function replayPanel(id,equipment,from,to) {
+  if (!Insights.identified(equipment) || !id.startsWith("3p1-") || !offeredEquipment(id,equipment)) return "";
+  const history=referenceHistory(id,true);
+  const seen=new Set(), reports=[];
+  for (const day of workoutProgram.days) {
+    const template=day.exercises.find(ex=>ex.id===id);
+    if (!template) continue;
+    const prescriptions=[template.workingSets];
+    if (template.thirdSet) prescriptions.push([...template.workingSets,template.workingSets[1]]);
+    for (const sets of prescriptions) {
+      const signature=JSON.stringify(sets);
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      const ex={...template,workingSets:sets,group:template.group||day.group,variant:equipment};
+      const trials=Insights.replay(ex,history,from,to);
+      if (!trials.length) continue;
+      const total=key=>trials.filter(t=>t[key]).length;
+      const n=total("sameWeight");
+      reports.push(`<div class="personal small"><b>${sets.length} series · ${trials.length} simulaciones</b>
+        <p>La propuesta cambió en ${total("changed")}. Coincidencia de peso con lo registrado: anterior ${total("baseWeight")}/${trials.length} · personal ${total("planWeight")}/${trials.length}.</p>
+        ${n?`Objetivos alcanzados con el mismo peso y RIR suficiente: anterior ${total("baseMet")}/${n} · personal ${total("planMet")}/${n}.`:"Sin cargas comunes para comparar los objetivos."}</div>`);
+    }
+  }
+  return `<details class="replay"><summary>¿Cómo encajan los objetivos en tu historial?</summary>
+    ${reports.join("")||'<p class="small">Aún faltan días comparables con equipo, series completas y RIR.</p>'}
+    <p class="small muted">Simulación, no consejos que hayas seguido. Hasta 40 registros recientes del periodo por esquema de series, usando solo días anteriores, saltos predeterminados y sin datos de recuperación ni vínculos manuales. Un objetivo más fácil puede cumplirse más veces sin significar más progreso.</p></details>`;
+}
 function renderEvolution() {
   setHeader("EVOLUCIÓN","TUS REGISTROS");
   const today=Insights.dateKey();
@@ -248,6 +340,7 @@ function renderEvolution() {
     <label>Medida<select data-feature="metric">${Object.entries(metricNames).map(([id,name])=>opt(id,name,uiStats.metric)).join("")}</select></label>
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
     ${relativeLoad(records)}
+    ${replayPanel(uiStats.id,uiStats.variant,from,today)}
     ${change===null?"":`<p class="small">Cambio entre los dos últimos valores comparables: ${change>0?"+":""}${fmtN(change)} ${unit}.</p>`}
     ${best?"<p>Mejor serie del periodo: <strong>"+rowText(best)+"</strong></p>":"<p>No hay series comparables en este periodo.</p>"}
     ${lifetime?"<p class='small'>Récord de carga (desempate por reps): "+rowText(lifetime)+" · todo el historial.</p>":""}
@@ -260,7 +353,9 @@ function renderEvolution() {
 
 function featureClick(button) {
   const action=button.dataset.action, today=Insights.dateKey(), current=state.plans.find(p=>p.date===uiPlan.date);
-  if (action==="well-save") {
+  if (action==="preview-week" || action==="add-week") {
+    handleWeek(button,today);
+  } else if (action==="well-save") {
     if (button.dataset.date!==today) { render(); notify("Ha cambiado la fecha. Revisa el registro de hoy."); return true; }
     const w={date:today}, form=button.closest("details");
     for (const el of form.querySelectorAll("[data-well]")) if (el.value.trim()) w[el.dataset.well]=el.value.trim();
@@ -341,6 +436,10 @@ function featureClick(button) {
   return true;
 }
 function featureChange(el) {
+  if (el.matches("[data-slot], [data-optional]")) {
+    const out=el.closest("[data-week]").querySelector("[data-preview]");
+    out.replaceChildren();delete out.dataset.signature;return true;
+  }
   if (el.matches("[data-agenda-kind], [data-agenda-date]")) {
     const date=main.querySelector("[data-agenda-date]").value;
     if (Insights.validDay(date)) main.querySelector("[data-agenda-advice]").innerHTML=agendaAdvice({id:state.plans.find(p=>p.date===uiPlan.date)?.id||"preview",date,dayId:main.querySelector("[data-agenda-kind]").value});

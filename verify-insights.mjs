@@ -12,6 +12,107 @@ export function verifyInsights(api,check,saved) {
   }
   const base=[entry(a,0,"2026-03-26"),entry(a,0,"2026-04-02")], exercise=base[0].exercises[0];
   const rec=(hist=base,w,settings=config)=>I.suggest(exercise,hist,settings,w,today);
+  const recent=(weights,reps=8)=>weights.map((w,i)=>entry(a,0,I.plus(today,(i-weights.length)*3),w,reps));
+  check("Personalización: modera solo con datos comparables y conserva exactamente la propuesta 6.3 si faltan",()=>{
+    const hist=recent([60,60,60]),before=JSON.stringify(hist);
+    const get=()=>I.coach(exercise,hist,config,null,today);
+    assert.equal(get().base.kind,"reps");
+    assert.equal(get().plan.kind,"hold");
+    assert.deepEqual(plain(get().plan.personal.typical),[8,8,8]);
+    assert.equal(JSON.stringify(hist),before);
+    for (const change of [{actualRir:""},{variant:"Máquina 1"},{completed:false},{linked:true},{minReps:5}]) {
+      const copy=structuredClone(hist);
+      Object.assign(copy[0].exercises[0].workingSets[0],change);
+      const r=I.coach(exercise,copy,config,null,today);
+      assert.equal(r.plan.kind,"reps");assert.equal(r.plan.personal,null);
+    }
+    hist[0].finishedAt=hist[1].finishedAt;
+    for (const t of hist[0].exercises[0].workingSets) t.completedAt=hist[0].finishedAt;
+    assert.equal(get().plan.personal,null);
+    assert.equal(I.coach(exercise,hist,config,{pain:"Articular"},today).plan.targets,undefined);
+    assert.equal(I.coach(exercise,hist,config,null,I.plus(today,30)).plan.targets,undefined);
+  });
+  check("Dos intentos fallidos del mismo salto frenan una subida; otra carga o un logro no la frenan",()=>{
+    const hist=recent([60,62.5,60,62.5,60,60],10);
+    for (const i of [1,3]) hist[i].exercises[0].workingSets[2].actualRir="0";
+    const get=()=>I.coach(exercise,hist,config,null,today);
+    assert.equal(get().base.kind,"raise");assert.equal(get().plan.kind,"hold");
+    assert.equal(get().plan.weight,60);assert.equal(get().plan.jump.met,0);
+    assert.equal(I.coach(exercise,hist,{...config,upperIncrement:1},null,today).plan.weight,61);
+    hist[3].exercises[0].workingSets[2].actualRir="2";
+    assert.equal(get().plan.weight,62.5);
+  });
+  check("Simulación cronológica: solo información anterior; mismo peso y RIR, sin cambios al insertar datos futuros",()=>{
+    const hist=recent([60,60,60,60,60]);
+    const replay=h=>plain(I.replay(exercise,h,"2026-03-01",today));
+    const trials=replay(hist);
+    assert.equal(trials.length,4);assert.equal(trials[0].changed,false);
+    assert.equal(trials[2].changed,true);assert.equal(trials[2].planMet,true);assert.equal(trials[2].baseMet,false);
+    assert.deepEqual(replay([...hist].reverse().concat(entry(a,0,I.plus(today,1),90))),trials);
+    hist.at(-1).exercises[0].workingSets[0].actualRir="0";
+    assert.equal(replay(hist).at(-1).planMet,false);
+    assert.deepEqual(replay(hist).slice(0,-1),trials.slice(0,-1));
+  });
+  check("En directo: caída propia, tiempos entre registros, fatiga en otros ejercicios y reversibilidad",()=>{
+    const prev=api.getState();
+    const hist=recent([60,60,60],10);
+    for (const s of hist) {
+      const ex=s.exercises[0];
+      ex.workingSets[1].reps="9";ex.workingSets[2].reps="8";
+      s.exercises[1]=entry(a,1,I.sessionDate(s),60,10,"Máquina 2").exercises[1];
+    }
+    const active=api.createSession(a), [first,other]=active.exercises;
+    first.variant="Barra";other.variant="Máquina 2";
+    const now=Date.parse(today+"T16:00:00Z");
+    api.setState({...api.defaults(),activeSession:active,history:hist});
+    const goal=ex=>api.progression(ex,now);
+    const fill=(i,reps)=>Object.assign(first.workingSets[i],{completed:true,weight:"60",reps,actualRir:"2",completedAt:new Date(now-60000*(2-i)).toISOString()});
+    fill(0,"9");assert.equal(goal(first).targets[1].reps,8);assert.equal(goal(other).kind,"raise");
+    fill(1,"8");
+    const saved=JSON.stringify(api.getState());
+    assert.equal(goal(first).comparison.short,true);
+    assert.equal(goal(first).targets[2].reps,6);assert.equal(goal(other).kind,"hold");
+    assert.equal(goal(other).targets[0].weight,60);
+    assert.equal(JSON.stringify(api.getState()),saved);
+    first.workingSets[1].actualRir="";assert.equal(goal(other).kind,"raise");
+    fill(1,"8");first.status="skipped";assert.equal(goal(other).kind,"raise");
+    first.status="active";first.workingSets[1].completed=false;assert.equal(goal(other).kind,"raise");
+    fill(1,"10");assert.equal(goal(first).comparison.low,false);
+    first.workingSets[1].variant="Máquina 2";assert.equal(goal(first).targets,undefined);
+    api.setState(prev);
+  });
+  const planWeek=(indexes,extra={})=>I.week({today,next:a.id,history:[],plans:[],intro:false,optional:false,
+    now:Date.parse(today+"T14:00:00Z"),slots:Object.fromEntries(indexes.map(i=>[I.plus(today,i),60])),...extra}).added;
+  const ids=list=>Array.from(list,p=>p.dayId);
+  check("Siete días: A/B/C sin reset, D opcional fuera de introducción, plazas limitadas y planes fijos",()=>{
+    const slots=[0,2,4,6],training=planWeek(slots);
+    assert.deepEqual(ids(training),[a.id,b.id,c.id]);
+    assert.deepEqual(ids(planWeek(slots,{optional:true})),[a.id,b.id,c.id,d.id]);
+    assert.deepEqual(ids(planWeek(slots,{optional:true,intro:true})),[a.id,b.id,c.id]);
+    assert.deepEqual(ids(planWeek([1,3],{next:b.id})),[b.id,c.id]);
+    assert.deepEqual(ids(planWeek([0,1],{next:b.id})),[b.id]);
+    assert.deepEqual(ids(planWeek([0,1],{next:d.id})),[a.id,b.id]);
+    const fixed=[{id:"a",dayId:a.id,date:today},{id:"r",dayId:"rest",date:I.plus(today,2)}];
+    const raw=JSON.stringify(fixed);
+    assert.deepEqual(ids(planWeek(slots,{plans:fixed})),[b.id,c.id]);
+    assert.deepEqual(ids(planWeek([0],{plans:[{id:"c",dayId:c.id,date:I.plus(today,1)}]})),[]);
+    assert.equal(JSON.stringify(fixed),raw);
+  });
+  check("El plan revisa tiempo, fatiga, solapamiento real de una parcial, y descarta ejercicios omitidos",()=>{
+    const yesterday=I.plus(today,-1),leg=entry(b,0,yesterday),upper=entry(d,0,yesterday);
+    assert.deepEqual(ids(planWeek([0],{history:[leg],next:c.id})),[]);
+    assert.deepEqual(ids(planWeek([0],{history:[upper]})),[]);
+    leg.exercises[0].status="skipped";
+    assert.deepEqual(ids(planWeek([0],{history:[leg],next:c.id})),[c.id]);
+    assert.deepEqual(ids(planWeek([0],{well:{fatigue:"Alta"}})),[]);
+    assert.deepEqual(ids(planWeek([],{slots:{[today]:45}})),[]);
+    const full=entry(a,0,I.plus(today,-7));
+    for (const ex of full.exercises) for (const t of ex.workingSets) t.completed=true;
+    full.pausedMs=20*60000;
+    const fit=planWeek([],{history:[full],slots:{[today]:45}});
+    assert.equal(fit[0].minutes,40);
+    assert.equal(planWeek([0],{history:[entry(a,0,today)]}).length,0);
+  });
   check("Press plano: A y C solo ofrecen máquina y mancuernas, conservan historial antiguo de barra y sus demás presses",()=>{
     const old=api.getState();
     const hist=[entry(a,2,"2026-04-02",90,12,"Barra"),entry(c,1,"2026-04-01",90,12,"Barra libre"),

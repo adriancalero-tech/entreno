@@ -76,6 +76,77 @@ const Insights = (() => {
     }
     return [...new Set(hits)];
   }
+  function durationHint(id,history) {
+    const times=history.filter(s=>s.dayId===id && s.finishedAt && sessionResult(s)==="complete" && count(s))
+      .sort((a,b)=>Date.parse(b.finishedAt)-Date.parse(a.finishedAt))
+      .map(s=>(Date.parse(s.finishedAt)-Date.parse(s.startedAt)-(s.pausedMs||0))/60000)
+      .filter(n=>n>0 && n<=360).slice(0,6);
+    return {minutes:times.length?Math.ceil(median(times)):60,estimated:!times.length};
+  }
+  // Explora solo siete fechas. Los planes previos son citas fijas, no trabajo realizado.
+  function week({today,next,history,plans,slots,optional,intro,well,now}) {
+    const order=workoutProgram.days.map(d=>d.id);
+    const dates=Array.from({length:7},(_,i)=>plus(today,i));
+    const trained=new Set(history.filter(s=>s.finishedAt).map(sessionDate));
+    const fixed=plans.filter(p=>p.date>=today && !trained.has(p.date));
+    const booked=new Set([...plans.map(p=>p.date),...trained]);
+    const used=new Set(fixed.filter(p=>dates.includes(p.date)).map(p=>p.dayId));
+    const previous=history.filter(s=>Date.parse(s.finishedAt)<=now);
+    const hints=new Map(order.map(id=>[id,durationHint(id,previous)]));
+    const muscles=id=>new Set(dayById(id)?.exercises.flatMap(ex=>musclesFor(ex.id))||[]);
+    const groups=new Map(order.map(id=>[id,muscles(id)]));
+    const recent=[];
+    for (const s of history) {
+      const end=Date.parse(s.finishedAt);
+      if (!Number.isFinite(end) || end>now || now-end>=72*3600000) continue;
+      for (const ex of s.exercises) for (const set of done(ex)) {
+        const time=Date.parse(set.completedAt);
+        const at=Number.isFinite(time)&&time<=end?time:end;
+        recent.push({date:dateKey(at),at,groups:new Set(musclesFor(ex.id,set.variant??ex.variant))});
+      }
+    }
+    function separation(dayId,date,added) {
+      const group=groups.get(dayId);
+      const overlaps=other=>other && [...group].some(m=>other.has(m));
+      let gap=3;
+      for (const r of recent) if (overlaps(r.groups)) {
+        if (date===today && now-r.at<48*3600000) return 0;
+        gap=Math.min(gap,days(r.date,date));
+      }
+      for (const p of [...fixed,...added]) if (overlaps(groups.get(p.dayId)))
+        gap=Math.min(gap,Math.abs(days(p.date,date)));
+      return gap;
+    }
+    let best=[],score=-1;
+    const reasons=new Set();
+    function visit(i,cursor,added,value) {
+      if (i===dates.length) {
+        if (value>score) { best=added;score=value; }
+        return;
+      }
+      const date=dates[i], pinned=fixed.find(p=>p.date===date && p.dayId!=="rest");
+      if (booked.has(date) || !slots[date]) {
+        visit(i+1,pinned?(order.indexOf(pinned.dayId)+1)%4:cursor,added,value);
+        return;
+      }
+      for (const index of cursor===3?(optional&&!intro?[3,0]:[0]):[cursor]) {
+        const dayId=order[index],hint=hints.get(dayId);
+        if (used.has(dayId) || added.some(p=>p.dayId===dayId)) continue;
+        if (hint.minutes>slots[date]) { reasons.add("tiempo disponible");continue; }
+        if (date===today && caution(well,dayById(dayId).exercises.some(e=>(e.group||dayById(dayId).group)==="lower"))) {
+          reasons.add("recuperación de hoy");continue;
+        }
+        const gap=separation(dayId,date,added);
+        if (gap<2) { reasons.add("solapamiento muscular");continue; }
+        const proposal={date,dayId,...hint,close:gap===2};
+        // Prioridad: principales, luego D solicitada, separación y fecha temprana.
+        visit(i+1,(index+1)%4,[...added,proposal],value+(index===3?100:1000)+(gap===3?10:0)-i);
+      }
+      visit(i+1,cursor,added,value);
+    }
+    visit(0,order.indexOf(next),[],0);
+    return {added:best,reasons:[...reasons]};
+  }
   function ics(plans,now=new Date()) {
     const compact=s=>s.replaceAll("-","");
     const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Entreno//Agenda 3+1//ES","CALSCALE:GREGORIAN"];
@@ -271,6 +342,77 @@ const Insights = (() => {
     }
     return hold("Mantén "+weight+" kg. Confirma el máximo y el RIR en dos exposiciones comparables antes de subir.",base);
   }
+  // La simulación y el asesor usan el mismo filtro; una sesión parcial puede
+  // aportar un ejercicio completo, nunca una serie pendiente ni inferida.
+  function comparableDays(ex,evidence,today) {
+    const samples=[];
+    let until=today;
+    for (const p of evidence.slice().reverse()) {
+      if (p.date>=until) continue;
+      if (days(p.date,until)>21 || samples.length===12) break;
+      if (!p.full || p.linked) break;
+      if (!samePlan(p,ex)) continue;
+      if (!p.rows.every((r,i)=>r.weight>0 && r.weight===p.rows[0].weight &&
+          r.rir!==null && /^\d/.test(ex.workingSets[i].targetRir))) break;
+      samples.push(p);
+      until=p.date;
+    }
+    return samples;
+  }
+  const median=values=>{
+    const sorted=[...values].sort((a,b)=>a-b);
+    return (sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2;
+  };
+  const totalReps=p=>p.rows.reduce((n,r)=>n+r.reps,0);
+  function profile(ex,samples,weight) {
+    const streak=[];
+    for (const p of samples) {
+      if (p.rows[0].weight!==weight || streak.length===6) break;
+      streak.push(p);
+    }
+    if (streak.length<3) return null;
+    const typical=ex.workingSets.map((_,i)=>Math.round(median(streak.map(p=>p.rows[i].reps))));
+    const pace=(totalReps(streak[0])-totalReps(streak.at(-1)))/(streak.length-1);
+    return {weight,n:streak.length,typical,pace};
+  }
+  function personalPlan(ex,base,samples) {
+    const last=samples[0];
+    if (!last || !base.targets || base.ago===0 || base.trend?.weight!==last.rows[0].weight) return base;
+    const weight=last.rows[0].weight;
+    const personal=profile(ex,samples,weight);
+    const result={...base,personal};
+    if (base.kind==="raise") {
+      // Solo cuentan intentos reales de este mismo salto desde la misma carga.
+      const attempts=samples.filter((p,i)=>p.rows[0].weight===base.weight &&
+        samples[i+1]?.rows[0].weight===weight);
+      if (attempts.length) {
+        const misses=attempts.filter(p=>p.rows.some((r,i)=>tooHard(r,ex.workingSets[i])));
+        result.jump={tried:attempts.length,met:attempts.length-misses.length,weight:base.weight};
+        const consolidated=samples[2]?.rows.every((r,i)=>r.weight===weight &&
+          r.reps>=ex.workingSets[i].maxReps && !effortMiss(r,ex.workingSets[i]));
+        if (!consolidated && misses.includes(attempts[0]) && misses.includes(attempts[1])) {
+          return {...result,kind:"hold",weight,targets:last.rows.map((r,i)=>({weight,reps:withinRange(r.reps,ex.workingSets[i])})),
+            text:"Los dos últimos intentos de este salto quedaron cortos en reps o RIR. Consolida una sesión más antes de repetirlo."};
+        }
+      }
+    }
+    if (base.kind!=="reps" || !personal) return result;
+    const i=base.targets.findIndex((t,j)=>t.reps>last.rows[j].reps);
+    if (i<0) return result;
+    // No insistir en la serie más débil si ya supera su referencia o no queda margen.
+    const margin=last.rows[i].rir-parseInt(ex.workingSets[i].targetRir,10);
+    if (margin===0 && (personal.pace<=0 || last.rows[i].reps>personal.typical[i])) {
+      return {...result,kind:"hold",targets:last.rows.map((r,j)=>({weight,reps:withinRange(r.reps,ex.workingSets[j])})),
+        text:"En S"+(i+1)+" ya estás en el RIR previsto. Repite el objetivo y busca más margen antes de sumar otra repetición."};
+    }
+    return result;
+  }
+  function coach(ex,history,settings,well,today,overlap) {
+    const base=suggest(ex,history,settings,well,today,overlap);
+    const samples=comparableDays(ex,exposures(history,ex.id,ex.variant,true),today);
+    return {base,samples,plan:personalPlan(ex,base,samples)};
+  }
+
   // Solo las efectivas confirmadas de hoy modifican la referencia histórica.
   // Un objetivo para una serie ya editada nunca autoriza sobrescribirla.
   function forSession(ex,plan,settings,well,now=Date.now()) {
@@ -310,6 +452,70 @@ const Insights = (() => {
       ?"Mantén margen. Hay una serie exigente o sin RIR; no subas el peso durante este ejercicio."
       :"Referencia de hoy: "+r.weight+" kg × "+r.reps+". Conserva el RIR objetivo en la siguiente serie."};
   }
+  function performance(ex,samples,now) {
+    const sets=done(ex);
+    if (!sets.length || sets.some((s,i)=>s!==ex.workingSets[i] ||
+        variant(s.variant??ex.variant)!==variant(ex.variant) || dateKey(s.completedAt)!==dateKey(now) ||
+        Date.parse(s.completedAt)>now || i && Date.parse(s.completedAt)<=Date.parse(sets[i-1].completedAt))) return null;
+    const rows=sets.map(s=>row(s,ex));
+    if (rows.some(r=>!r || r.rir===null || r.weight!==rows[0].weight)) return null;
+    const personal=profile(ex,samples,rows[0].weight);
+    if (!personal) return null;
+    const delta=rows.reduce((n,r,i)=>n+r.reps-personal.typical[i],0);
+    const low=rows.length>=2 && delta<=-2;
+    const gap=Date.parse(sets.at(-1).completedAt)-Date.parse(sets.at(-2)?.completedAt);
+    const short=low && gap>0 && gap<ex.restSeconds*1000;
+    return {personal,delta,low,short,count:rows.length};
+  }
+  function liveCoach(ex,model,settings,well,now,slow) {
+    const {plan,samples}=model;
+    const view=forSession(ex,plan,settings,well,now);
+    if (caution(well,ex.group==="lower") || ex.status==="skipped") return view;
+    if (!done(ex).length && slow && ["raise","reps"].includes(view.kind)) {
+      const weight=view.trend?.weight;
+      if (!weight) return {kind:"hold",text:"Rendimiento por debajo de lo habitual. Evita aumentar el esfuerzo."};
+      return {...view,kind:"hold",weight,targets:flatTargets(ex,weight),
+        text:"Has perdido más repeticiones de lo habitual en otro ejercicio. Hoy prioriza el RIR sin buscar una subida."};
+    }
+    if (view.kind!=="live" && view.kind!=="reduce") return view;
+    const comparison=performance(ex,samples,now);
+    if (!comparison) return view;
+    const {personal,delta,low,short,count}=comparison;
+    const note=(delta>0?"+":"")+delta+" reps frente a tu referencia en "+(count===1?"S1":count+" series")+". "+
+      (short?"El intervalo entre registros fue menor que el descanso previsto. Revisa si recuperaste lo suficiente. ":"");
+    if (view.kind==="reduce") return {...view,comparison,text:note+view.text};
+    const targets=view.targets.map((t,i)=>{
+      if (i<count) return t;
+      const drop=Math.max(0,personal.typical[count-1]-personal.typical[i]);
+      const latest=row(ex.workingSets[count-1],ex);
+      return {...t,reps:low||slow ? ex.workingSets[i].minReps :
+        withinRange(Math.min(t.reps,latest.reps-drop),ex.workingSets[i])};
+    });
+    return {...view,targets,personal,comparison,text:note+(low||slow
+      ?"Busca el mínimo del rango sin forzar el RIR.":"Objetivo ajustado a tu caída habitual entre series. Respeta el RIR.")};
+  }
+
+  // Prueba cronológica con el equipo y la prescripción conocidos al empezar.
+  // Ningún resultado, vínculo manual ni ajuste actual se usa como predictor.
+  function replay(ex,history,from,to) {
+    const evidence=exposures(history,ex.id,ex.variant,true);
+    const trials=[];
+    for (const p of evidence.filter(p=>p.date>=from && p.date<=to).slice(-40)) {
+      if (p.linked || !samePlan(p,ex) || !p.rows.every((r,i)=>r.rir!==null && r.weight>0 &&
+          r.weight===p.rows[0].weight && /^\d/.test(ex.workingSets[i].targetRir))) continue;
+      const prior=history.filter(s=>s.finishedAt && dateKey(s.finishedAt)<p.date);
+      const {base,plan}=coach(ex,prior,defaults().settings,null,p.date,null);
+      if (!base.targets || !plan.targets) continue;
+      const matches=goal=>goal.targets.every((t,i)=>t.weight===p.rows[i].weight);
+      const met=goal=>goal.targets.every((t,i)=>p.rows[i].reps>=t.reps && !effortMiss(p.rows[i],ex.workingSets[i]));
+      const sameWeight=matches(plan)&&matches(base);
+      trials.push({date:p.date,sameWeight,baseWeight:matches(base),planWeight:matches(plan),
+        baseMet:sameWeight && met(base),planMet:sameWeight && met(plan),
+        changed:plan.kind!==base.kind});
+    }
+    return trials;
+  }
+
   // Una serie = un grupo principal. El mapa de recuperación sí incluye secundarios.
   function primary(ex,set) {
     const id=ex.id.replace(/^3p1-/,"");
@@ -350,5 +556,6 @@ const Insights = (() => {
     }
     return stats;
   }
-  return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,jointWarning,suggest,forSession,loadStep,primary,aggregate,trend};
+  return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,jointWarning,suggest,forSession,loadStep,primary,aggregate,trend,
+    coach,comparableDays,performance,liveCoach,replay,week,durationHint};
 })();

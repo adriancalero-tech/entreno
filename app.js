@@ -389,12 +389,22 @@ function latestExercise(exercise, samePrescription = false) {
   }
   return null;
 }
-function progression(ex,now=Date.now()) {
+function sessionBelowUsual(session,now) {
+  if (!session) return false;
+  return session.exercises.some(other=>{
+    if (Insights.done(other).length<2) return false;
+    const records=Insights.exposures(referenceHistory(other.id),other.id,other.variant,true);
+    const samples=Insights.comparableDays(other,records,Insights.dateKey(now));
+    return Insights.performance(other,samples,now)?.low;
+  });
+}
+function progression(ex,now=Date.now(),inSession=state.activeSession?.exercises.includes(ex)) {
   const today=Insights.dateKey(now), wellness=todayWellness(today);
   const {overlap}=recoveryPlan({exercises:[ex]},now);
   const recent=overlap && now-overlap.at<48*HOUR ? overlap : null;
-  const plan=Insights.suggest(ex,referenceHistory(ex.id),state.settings,wellness,today,recent);
-  return state.activeSession?.exercises.includes(ex) ? Insights.forSession(ex,plan,state.settings,wellness,now) : plan;
+  const history=referenceHistory(ex.id).filter(s=>Date.parse(s.finishedAt)<=now);
+  const model=Insights.coach(ex,history,state.settings,wellness,today,recent);
+  return inSession ? Insights.liveCoach(ex,model,state.settings,wellness,now,sessionBelowUsual(state.activeSession,now)) : model.plan;
 }
 
 function expectedWorkingWeight(exercise) {

@@ -126,9 +126,9 @@ function backupStatus() {
 }
 
 // Proyección efímera para referencias. No cambia la fuente ni su identidad en el historial.
-function referenceHistory(id) {
+function referenceHistory(id,automaticOnly=false) {
   if (id && !id.startsWith("3p1-")) return state.history;
-  const links=state.settings.loadLinks||[];
+  const links=automaticOnly?[]:state.settings.loadLinks||[];
   const lookup=new Map(links.map(l=>[linkKey(l),l]));
   const definitions=new Map();
   return state.history.map(s=>{
@@ -150,7 +150,7 @@ function referenceHistory(id) {
           return {...set,variant:String(set.variant??ex.variant).trim(),autoSource:ex.id};
         }
         // Solo una variante fija explícita de la plantilla; no se atribuye una máquina genérica.
-        if (ex.id===def.id && !equipment && def.variants?.length===1 && Insights.identified(def.variants[0])) {
+        if (!automaticOnly && ex.id===def.id && !equipment && def.variants?.length===1 && Insights.identified(def.variants[0])) {
           changed=true;
           return {...set,variant:def.variants[0],linked:true,inferredEquipment:true};
         }
