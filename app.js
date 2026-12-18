@@ -404,7 +404,8 @@ function progression(ex,now=Date.now(),inSession=state.activeSession?.exercises.
   const recent=overlap && now-overlap.at<48*HOUR ? overlap : null;
   const history=referenceHistory(ex.id).filter(s=>Date.parse(s.finishedAt)<=now);
   const model=Insights.coach(ex,history,state.settings,wellness,today,recent);
-  return inSession ? Insights.liveCoach(ex,model,state.settings,wellness,now,sessionBelowUsual(state.activeSession,now)) : model.plan;
+  const plan=inSession ? Insights.liveCoach(ex,model,state.settings,wellness,now,sessionBelowUsual(state.activeSession,now)) : model.plan;
+  return Equipment.available(ex,plan);
 }
 
 function expectedWorkingWeight(exercise) {
@@ -418,7 +419,9 @@ function suggestedWarmupWeight(exercise, set) {
   if (Insights.jointWarning(todayWellness())) return null;
   const reference = expectedWorkingWeight(exercise);
   if (!reference || !Number.isFinite(set.targetLoadPercent)) return null;
-  return Math.round(reference * set.targetLoadPercent / 50) / 2;
+  const weight=Math.round(reference * set.targetLoadPercent / 50) / 2;
+  const list=Equipment.profile(exercise)?.weights;
+  return list?.length && !list.includes(weight)?null:weight;
 }
 
 function setHeader(title, kicker, back = false) {
@@ -563,7 +566,7 @@ function renderHome() {
       <button class="day-card" data-action="open-day" data-day="${day.id}" type="button">
         <span class="day-card-top"><span class="day-number">ENTRENAMIENTO ${day.letter}</span><span class="badge">${day.optional ? "OPCIONAL" : "PRINCIPAL"}</span></span>
         <strong>${day.name}</strong><span class="muted small">${day.subtitle}</span></button>`).join("")}</section>
-    ${homeInsights(next)}${reports()}${backupStatus()}`;
+    ${Journal.recoveryCard(referenceHistory(),Insights.dateKey())}${Journal.panel()}${homeInsights(next)}${backupStatus()}`;
 }
 
 function renderDay() {
@@ -665,6 +668,9 @@ function workingRepInputs(set, exIndex, setIndex, editing) {
 function renderExerciseOptions(ex, index, template) {
   if (!("variant" in ex)) return "";
   const used = new Set(template?.variants || []);
+  for (const [k,p] of Object.entries(state.settings.gear||{})) {
+    if (k.startsWith(ex.id+"|") && offeredEquipment(ex.id,p.label)) used.add(p.label);
+  }
   for (const session of referenceHistory(ex.id)) {
     const prior = session.exercises.find(item => item.id === ex.id);
     for (const set of prior?.workingSets || []) if (set.variant && offeredEquipment(ex.id,set.variant)) used.add(set.variant);
@@ -676,7 +682,7 @@ function renderExerciseOptions(ex, index, template) {
     <p class="muted small">El equipo habitual se propone automáticamente. Los cambios se aplican a las series aún vacías de esta sesión.</p>
     <div class="set-inputs">${seconds("restSeconds", "Entre series (s)", ex.restSeconds)}${seconds("transitionRestSeconds", "Al siguiente (s)", ex.transitionRestSeconds)}</div>
     ${ex.warmupSets.length ? `<div class="set-inputs">${ex.warmupSets.map((s,i) => seconds("warmup-" + i, "Descanso A" + (i + 1) + " (s)", s.restSeconds)).join("")}</div>` : ""}
-    <button class="button secondary full" data-action="save-exercise-options" data-exercise="${index}">APLICAR A ESTA SESIÓN</button></details>`;
+    <button class="button secondary full" data-action="save-exercise-options" data-exercise="${index}">APLICAR A ESTA SESIÓN</button></details>${Equipment.panel(ex,index)}`;
 }
 function selectEquipment(ex,label) {
   // En sesiones antiguas, el equipo puede figurar solo en el ejercicio.
@@ -819,13 +825,16 @@ function updateHistoryInput(input) {
   set[input.dataset.historyField]=value;
 }
 
-function toggleSet(exIndex, setIndex) {
+function toggleSet(exIndex, setIndex, reviewed=false) {
   const s = state.activeSession, ex = s?.exercises[exIndex], set = ex?.workingSets[setIndex]; if (!set) return;
   if(exerciseStatus(ex)==="skipped")return;
   if (!set.completed && "repsRight" in set && (!set.repsRight || !Number.isInteger(Number(set.repsRight)) || Number(set.repsRight) <= 0)) {
     notify("Introduce las repeticiones de ambas piernas"); return;
   }
   if (!set.completed && (set.weight === "" || Number(set.weight) < 0 || !Number.isInteger(Number(set.reps)) || Number(set.reps) <= 0)) { notify("Introduce un peso y repeticiones válidos"); return; }
+  if (!reviewed && !set.completed) return Equipment.confirm([{ex,set}],()=>{
+    if (s===state.activeSession && !s.pausedAt && !set.completed) toggleSet(exIndex,setIndex,true);
+  });
   set.completed = !set.completed; set.completedAt = set.completed ? new Date().toISOString() : null;
   if (set.completed) {
     const exerciseDone = ex.workingSets.every(item=>item.completed);
@@ -1086,7 +1095,11 @@ function beginHistoryEdit(sessionId){
 function saveHistoryEdit(sessionId){
   if(!historyDraft||editingHistoryId!==sessionId||historyDraft.id!==sessionId)return;
   const index=state.history.findIndex(session=>session.id===sessionId);if(index<0)return;
-  state.history[index]=structuredClone(historyDraft);if(!persist())return;editingHistoryId=null;historyDraft=null;renderHistory();notify("Cambios guardados");
+  const draft=historyDraft;
+  Equipment.confirm(Equipment.finishedEntries(draft,state.history[index]),()=>{
+    if (draft!==historyDraft || state.history[index]?.id!==sessionId) return;
+    state.history[index]=structuredClone(draft);if(!persist())return;editingHistoryId=null;historyDraft=null;renderHistory();notify("Cambios guardados");
+  });
 }
 
 function deleteHistorySession(sessionId){
@@ -1098,12 +1111,12 @@ function finishSession() {
   const active = state.activeSession;
   if (!active || active.pausedAt) return;
   const result = sessionResult(active);
-  const finish = () => {
+  const finish = () => Equipment.confirm(Equipment.finishedEntries(active),()=>{
     if (state.activeSession !== active || state.history.some(s => s.id === active.id)) return;
     const session = { ...structuredClone(active), result, finishedAt: new Date().toISOString(), timer: { status: "idle" } };
     const next = { ...state, history: [session, ...state.history], activeSession: null };
     if (commitSessionChange(next, dayById(active.dayId) ? "home" : "history")) notify("Entrenamiento guardado");
-  };
+  });
   if (result === "complete") return finish();
   const skipped = active.exercises.filter(ex => exerciseStatus(ex) === "skipped").map(ex => ex.name);
   const message = [`${completedSetCount(active)} de ${totalSetCount(active)} series efectivas realizadas.`,

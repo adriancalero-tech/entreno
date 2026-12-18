@@ -54,6 +54,7 @@ function automaticEquivalent(ex,label) {
 const record=v=>v && typeof v==="object" && !Array.isArray(v);
 const metricValue=v=>Number.isFinite(v) && v>0 && v<=1000;
 function validateTracking(settings) {
+  Equipment.validate(settings.gear);
   const {loadLinks=[],measurements=[],personalGoal="",recycle=[]}=settings;
   if (!Array.isArray(loadLinks) || !loadLinks.every(l=>record(l) &&
       ["session","source","target","equipment","label"].every(k=>typeof l[k]==="string" && l[k].length<=256)
@@ -215,7 +216,8 @@ function trendText(t) {
 function shortcutButtons(ex,index,i) {
   const set=ex.workingSets[i];
   if (set.completed || !("variant" in ex)) return "";
-  const step=kgText(Insights.loadStep({...ex,variant:set.variant??ex.variant},state.settings));
+  const equipment={...ex,variant:set.variant??ex.variant};
+  const step=Equipment.profile(equipment)?.weights.length?"lista":kgText(Insights.loadStep(equipment,state.settings));
   const controls=(field,title,unit)=>`<div class="step-controls">
     <button class="button secondary" type="button" aria-label="Restar ${unit} · ${title}" data-action="step-down" data-input="${field}">−</button>
     <span>${title} · ${unit}</span>
@@ -231,15 +233,17 @@ function shortcutButtons(ex,index,i) {
 }
 function priorWeight(ex,i) {
   if (!Insights.identified(ex.variant)) return null;
+  const list=Equipment.profile(ex)?.weights;
+  const allowed=weight=>list?.length && !list.includes(weight)?null:weight;
   const previous=ex.workingSets.slice(0,i).reverse().find(s=>s.completed && Insights.variant(s.variant??ex.variant)===Insights.variant(ex.variant));
-  if (previous) return Insights.row(previous,ex)?.weight;
+  if (previous) return allowed(Insights.row(previous,ex)?.weight);
   const recent=Insights.exposures(referenceHistory(ex.id),ex.id,ex.variant).filter(p=>p.date<=Insights.dateKey()).at(-1);
   if (recent?.linked||recent?.automatic) {
     const goal=progression(ex).targets?.[i];
     if (!goal || goal.weight>recent.rows.at(-1).weight) return null;
-    return goal.weight;
+    return allowed(goal.weight);
   }
-  return recent?.rows.at(-1)?.weight;
+  return allowed(recent?.rows.at(-1)?.weight);
 }
 function adjustEntry(button) {
   const group=button.closest(".fast"), i=Number(group.dataset.row);
@@ -254,10 +258,16 @@ function adjustEntry(button) {
     value=priorWeight(ex,i);
     if(value!==Number(button.dataset.kg)) {renderSession();return notify("La referencia ha cambiado. Revisa el peso.");}
   } else {
-    const isKg=field==="weight", step=isKg?Insights.loadStep({...ex,variant:set.variant??ex.variant},state.settings):1;
+    const equipment={...ex,variant:set.variant??ex.variant};
+    const isKg=field==="weight", step=isKg?Insights.loadStep(equipment,state.settings):1;
     if (input.value==="" && isKg) return notify("Introduce un peso o acepta la propuesta primero.");
     if (!input.value && button.dataset.action==="step-down") return;
-    value=!input.value?set.minReps:+(Number(input.value)+(button.dataset.action==="step-up"?step:-step)).toFixed(4);
+    const list=isKg && Equipment.profile(equipment)?.weights;
+    const up=button.dataset.action==="step-up";
+    if (list?.length) {
+      value=up?list.find(n=>n>Number(input.value)):list.findLast(n=>n<Number(input.value));
+      if (value==null) return notify("No hay otro peso en esa dirección en tu ficha.");
+    } else value=!input.value?set.minReps:+(Number(input.value)+(up?step:-step)).toFixed(4);
   }
   if (!Number.isFinite(value)||value<0) return;
   const next=structuredClone(active);
@@ -427,6 +437,7 @@ function trackingChange(el) {
 }
 function trackingAction(btn) {
   const {action,session}=btn.dataset;
+  if (Equipment.handle(btn)) return true;
   if(action==="restore-session")changeArchive(session,true);
   else if(action==="link"||action==="unlink")changeLink(btn.closest(".mappings"),action==="unlink");
   else if(action==="open-mappings") {
@@ -459,31 +470,16 @@ function weeklyReport(history,plans,from,to) {
     if(!date||!s.finishedAt||date<from||date>to)continue;
     for(const ex of s.exercises) for(const t of Insights.done(ex)){
       const label=t.variant??ex.variant;
-      if (Insights.identified(label)) variants.set(JSON.stringify([ex.id,Insights.variant(label)]),{ex,label});
+      if (!t.linked && Insights.identified(label) && offeredEquipment(ex.id,label)) variants.set(JSON.stringify([ex.id,Insights.variant(label)]),{ex,label});
     }
   }
   for(const {ex,label} of variants.values()) {
-    const all=Insights.exposures(history,ex.id,label).filter(p=>p.date<=to);
+    const all=Insights.exposures(history,ex.id,label).filter(p=>!p.linked && p.date<=to);
     const period=all.filter(p=>p.date>=from);
     if(!period.length)continue;
     const before=Insights.best(all.filter(p=>p.date<from).flatMap(p=>p.rows)), best=Insights.best(period.flatMap(p=>p.rows));
     const record=before && (best.weight>before.weight || best.weight===before.weight && best.reps>before.reps);
-    const t=Insights.trend(period.at(-1).ex,all);
-    if (!period.at(-1).full && !record) continue;
-    const title=record?"Récord · "+kgText(best.weight)+" × "+best.reps:t.status==="Progresando"?"Progreso · +"+t.delta+" reps":
-      t.status==="Estable"?"Estable · revisa el objetivo si se repite":t.status==="En descenso"?"Descenso · revisa esfuerzo y recuperación":"";
-    if (title) highlights.push(escapeHtml(ex.name)+" · "+escapeHtml(label)+" · "+title);
+    if (record) highlights.push(escapeHtml(ex.name)+" · "+escapeHtml(label)+" · Récord · "+kgText(best.weight)+" × "+best.reps);
   }
   return {...aggregate,highlights};
-}
-function reports() {
-  const today=Insights.dateKey(), monday=Insights.monday(today), history=referenceHistory();
-  return `<details class="panel report"><summary>Informe semanal</summary>${[0,-7].map(offset=>{
-    const from=Insights.plus(monday,offset), to=offset?Insights.plus(monday,-1):today;
-    const r=weeklyReport(history,state.plans,from,to);
-    const minutes=Math.round(r.minutes.reduce((sum,n)=>sum+n,0));
-    return `<h3>${offset?"Semana anterior":"Esta semana"} · ${fmtDay(from)} – ${fmtDay(to)}</h3>
-      <p>${r.sessions} entrenos · ${r.sets} series · ${r.minutes.length?minutes+" min registrados":"sin duración"}</p>
-      ${r.highlights.map(line=>`<p class="small">${line}</p>`).join("")||"Sin cambios comparables."}`;
-  }).join("")}</details>`;
 }

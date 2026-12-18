@@ -1,11 +1,11 @@
 "use strict";
 
-const version="7.2";
+const version="7.5";
 const prefix="entreno-3p1-static-";
 const nameForCache=prefix+version;
 const absolute=file=>new URL(file,self.registration.scope).href;
 const shell=absolute("index.html");
-const resources=["styles.css","insights.js","progress.js","album.js","views.js","app.js"].map(file=>file+"?v="+version);
+const resources=["styles.css","insights.js","journal.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>file+"?v="+version);
 // Instalación como app: sin ?v= para no alterar la comprobación de versiones del HTML.
 const appAssets=["manifest.webmanifest","icons/icon-192.png","icons/icon-512.png","icons/maskable-192.png","icons/maskable-512.png","icons/apple-touch-icon.png"];
 const files=[shell,...resources.map(absolute),...appAssets.map(absolute)];

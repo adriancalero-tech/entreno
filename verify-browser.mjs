@@ -9,19 +9,19 @@ const entry = process.env.PLAYWRIGHT_ENTRY;
 const { chromium } = await import(entry ? pathToFileURL(entry).href : "playwright-core");
 const files = new Map([["/", ["index.html","text/html"]], ["/app.js", ["app.js","text/javascript"]], ["/styles.css", ["styles.css","text/css"]]]);
 files.set("/index.html",files.get("/"));
-for (const file of ["insights.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
+for (const file of ["insights.js","journal.js","equipment.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
 files.set("/manifest.webmanifest",["manifest.webmanifest","application/manifest+json"]);
 for (const icon of ["icon-192","icon-512","maskable-192","maskable-512","apple-touch-icon"]) files.set(`/icons/${icon}.png`,[`icons/${icon}.png`,"image/png"]);
-let revision="7.2", previousRelease=false;
+let revision="7.5", previousRelease=false;
 const server = createServer(async (req, res) => {
   if(req.url==="/probe"){res.writeHead(200,{"Content-Type":"text/html"});res.end("probe");return;}
   const file = req.url.startsWith("/entreno/") && files.get(req.url.split("?")[0].slice(8));
   if (!file) { res.writeHead(req.url === "/favicon.ico" ? 204 : 404); res.end(); return; }
   try {
     let bytes = previousRelease && !["manifest.webmanifest"].includes(file[0]) && !file[0].startsWith("icons/")
-      ?execFileSync("git",["show","0744018:"+file[0]],{maxBuffer:2_000_000})
+      ?execFileSync("git",["show","ccfd970:"+file[0]],{maxBuffer:2_000_000})
       :await readFile(new URL(file[0], import.meta.url));
-    if(revision!=="7.2" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("7.2",revision);
+    if(revision!=="7.5" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("7.5",revision);
     res.writeHead(200, {"Content-Type":file[1]+"; charset=utf-8"}); res.end(bytes);
   } catch { res.writeHead(500); res.end(); }
 });
@@ -360,7 +360,7 @@ async function flexibleScenario(browser,width,height){
     await fit();
     if(width===390)await albumAndUpdate(page,context,press);
     assert.deepEqual(errors,[]);
-  } finally {revision="7.2";await context.close();}
+  } finally {revision="7.5";await context.close();}
 }
 
 async function albumAndUpdate(page,context,press) {
@@ -403,28 +403,28 @@ async function albumAndUpdate(page,context,press) {
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history),legacy.history);
   await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),old);
   await page.reload();
-  revision="7.3";
+  revision="7.6";
   await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
   await page.evaluate(async()=>{
     const r=await navigator.serviceWorker.ready;
     for(let i=0;i<100 && !r.waiting;i++) await new Promise(resolve=>setTimeout(resolve,100));
     if(!r.waiting)throw Error("La actualización no quedó en espera");
   });
-  assert.match(await page.locator("script").first().getAttribute("src"),/7.2/);
+  assert.match(await page.locator("script").first().getAttribute("src"),/7.5/);
   await page.close();
   const waitPage=await context.newPage();
   await waitPage.goto(new URL("/probe",origin).href);
   await waitPage.evaluate(async()=>{
     const reg=await navigator.serviceWorker.getRegistration("/entreno/");
     for(let i=0;i<100;i++) {
-      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-7.2")) && await caches.has("entreno-3p1-static-7.3"))return;
+      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-7.5")) && await caches.has("entreno-3p1-static-7.6"))return;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     throw Error("No hubo relevo de caché: "+await caches.keys());
   });
   const response=await waitPage.goto(origin);
   assert.ok(response.fromServiceWorker());
-  assert.match(await waitPage.locator("script").first().getAttribute("src"),/7.3/);
+  assert.match(await waitPage.locator("script").first().getAttribute("src"),/7.6/);
   assert.equal(await waitPage.evaluate(()=>localStorage.getItem("entreno.data")),old);
 }
 
@@ -515,7 +515,7 @@ async function pwaScenario(browser,width,height) {
     await page.waitForFunction(()=>navigator.serviceWorker.controller);
     const assets=await page.evaluate(async()=>{
       const manifest=await (await fetch("./manifest.webmanifest")).json();
-      const cache=await caches.open("entreno-3p1-static-7.2");
+      const cache=await caches.open("entreno-3p1-static-7.5");
       return {display:manifest.display,scope:manifest.scope,cached:await Promise.all(["manifest.webmanifest",...manifest.icons.map(i=>i.src),"icons/apple-touch-icon.png"].map(async f=>!!await cache.match(new URL(f,location.href))))};
     });
     assert.equal(assets.display,"standalone");assert.equal(assets.scope,"./");assert.ok(assets.cached.every(Boolean));
@@ -637,7 +637,121 @@ async function coachScenario(browser,width,height) {
   } finally {await context.close();}
 }
 
-// Migración real de interfaz: servimos los archivos del commit publicado 6.3,
+async function journalScenario(browser,width,height) {
+  const mobile=width<600,context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,timezoneId:"Europe/Madrid"});
+  try {
+    const page=await context.newPage();page.setDefaultTimeout(7500);
+    const errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("console",m=>{if(["error","warning"].includes(m.type()))errors.push(m.text());});
+    const click=el=>mobile?el.tap():el.click();
+    const press=name=>click(page.getByRole("button",{name,exact:true}));
+    const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")));
+    const view=async(selector,name)=>{
+      await page.locator(selector).first().evaluate(el=>el.scrollIntoView({block:"center"}));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390 && process.env.ENTRENO_SHOTS)await page.screenshot({path:process.env.ENTRENO_SHOTS+"/"+name+".png"});
+    };
+    await page.clock.setFixedTime(new Date("2026-12-18T13:00:00Z"));
+    await page.goto(origin);await page.waitForFunction(()=>navigator.serviceWorker.controller);
+    const seed=await page.evaluate(()=>{
+      const data=defaults();
+      data.history=["16","13","10","07","04"].map((d,i)=>{
+        const s=createSession(workoutProgram.days[0]);
+        s.startedAt="2026-12-"+d+"T09:00:00Z";s.finishedAt="2026-12-"+d+"T10:00:00Z";
+        for(const [j,ex] of s.exercises.slice(0,3).entries()){
+          ex.status="completed";ex.variant=j===0?"Máquina 10":j===1?"Polea 2":"Mancuernas";
+          ex.workingSets.forEach(t=>Object.assign(t,{weight:j===2?"25":i===4?"60":i===3?"62.5":"65",reps:String(j===2?12-i:Math.min(10,8+i)),
+            actualRir:"2",completed:true,completedAt:s.finishedAt,variant:ex.variant}));
+        }
+        return s;
+      });
+      data.wellness=[{date:"2026-12-13",energy:"Baja"},{date:"2026-12-14",fatigue:"Alta"}];
+      const raw=JSON.stringify(data);localStorage.setItem("entreno.data",raw);return JSON.parse(raw);
+    });
+    await page.reload();await context.setOffline(true);
+    assert.match(await page.locator(".recovery-flag").innerText(),/2 ejercicios.*descarga/);
+    await click(page.locator(".report > summary"));
+    const report=page.locator("[data-report-body]");
+    await report.getByText("Tus avances").waitFor();
+    assert.match(await report.innerText(),/Descenso repetido/);
+    assert.match(await report.innerText(),/Más repeticiones/);
+    await page.locator("[data-report]").selectOption("month-prev");
+    assert.match(await report.innerText(),/No hay series efectivas/);
+    await page.locator("[data-report]").selectOption("month");
+    assert.equal(await report.locator(".stat strong").first().innerText(),"5");
+    await view(".report .coverage","informe");
+    assert.deepEqual(await read(),seed);
+    await press("Evolución");await click(page.locator(".album > summary"));
+    const jpg=await page.evaluate(()=>document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]);
+    await page.locator("[data-photo]").setInputFiles({name:"machine.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpg,"base64")});
+    await page.locator(".photos img").waitFor();
+    await press("Entreno");await click(page.locator('.day-card[data-day="3p1-a"]'));await press("COMENZAR ENTRENAMIENTO");
+    const card=page.locator(".exercise-card").first(),set=card.locator(".set-card").first();
+    await click(card.locator('[data-action="pick-equipment"][data-equipment="Máquina 10"]'));
+    await click(card.locator(".coach details summary"));
+    await click(card.locator("[data-action=fill-step]"));
+    assert.equal(await card.locator("[data-step]").inputValue(),"2.5");
+    assert.equal((await read()).settings.variantSteps,undefined);
+    await press("Guardar incremento");
+    assert.equal((await read()).settings.variantSteps["3p1-inclinado|máquina 10"],2.5);
+    const weight=set.locator("[data-field=weight]");
+    await weight.fill("650");await set.locator("[data-field=reps]").fill("8");
+    await click(set.locator("[data-action=toggle-set]"));
+    assert.match(await page.locator("#modal").innerText(),/65 kg/);
+    await press("REVISAR");
+    assert.equal((await read()).activeSession.timer.status,"idle");
+    assert.equal((await read()).activeSession.exercises[0].workingSets[0].completed,false);
+    await weight.fill("65");
+    await click(card.locator(".gear summary"));
+    await card.locator("[data-gear-field=seat]").fill("4");
+    await card.locator("[data-gear-field=back]").fill("B");
+    await card.locator("[data-gear-field=notes]").fill("Agarre <neutro>");
+    await card.locator("[data-weights]").fill("60 62,5 65 70");
+    await press("Elegir foto del álbum");
+    await click(card.locator(".gear-gallery button"));
+    await card.locator(".gear-photo img").waitFor();
+    await press("Guardar ficha de equipo");
+    const saved=await read();
+    assert.deepEqual(saved.history,seed.history);
+    assert.deepEqual(saved.settings.gear["3p1-inclinado|máquina 10"].weights,[60,62.5,65,70]);
+    await page.reload();
+    await click(card.locator(".gear summary"));
+    await card.locator(".gear-photo img").waitFor();
+    assert.equal(await card.locator("[data-gear-field=seat]").inputValue(),"4");
+    assert.match(await card.locator(".gear summary").innerText(),/Agarre <neutro>/);
+    await view(".gear .feature-fields","ficha");
+    await click(card.locator(".gear summary"));
+    await click(set.locator('[data-action=step-up][data-input=weight]'));
+    assert.equal(await weight.inputValue(),"70");
+    await click(set.locator('[data-action=step-down][data-input=weight]'));
+    assert.equal(await weight.inputValue(),"65");
+    await click(set.locator("[data-action=toggle-set]"));await press("OMITIR");
+    await weight.fill("650");await press("FINALIZAR ENTRENAMIENTO");await press("GUARDAR PARCIAL");
+    await press("REVISAR");assert.deepEqual((await read()).history,seed.history);
+    await weight.fill("65");
+    await press("FINALIZAR ENTRENAMIENTO");await press("GUARDAR PARCIAL");
+    const closed=await read();
+    assert.deepEqual(closed.history.slice(1),seed.history);assert.equal(closed.history[0].exercises[0].workingSets[0].weight,"65");
+    await press("Historial");
+    const last=page.locator(".history-item").first();
+    await click(last.locator("summary").first());await click(last.locator("[data-action=edit-history]"));
+    await last.locator("[data-history-field=weight][data-series=working]").first().fill("650");
+    await press("GUARDAR CAMBIOS");await press("REVISAR");await press("CANCELAR EDICIÓN");
+    assert.deepEqual(await read(),closed);
+    await press("Ajustes");
+    const file=page.waitForEvent("download");await press("EXPORTAR DATOS");
+    const bytes=await readFile(await (await file).path());
+    assert.deepEqual(JSON.parse(bytes).settings.gear,saved.settings.gear);
+    assert.doesNotMatch(bytes.toString(),/data:image/);
+    await page.locator("#import-input").setInputFiles({name:"v5.json",mimeType:"application/json",buffer:bytes});
+    await press("IMPORTAR");assert.deepEqual(await read(),closed);
+    await press("Evolución");await click(page.locator(".album > summary"));await page.locator(".photos img").waitFor();
+    assert.deepEqual(errors,[]);
+  } finally {await context.close();}
+}
+
+// Migración real de interfaz: servimos los archivos del commit publicado 7.2,
 // no solo un número de versión cambiado. Mismo origen, datos sintéticos.
 async function releaseUpgradeScenario(browser) {
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -647,7 +761,7 @@ async function releaseUpgradeScenario(browser) {
     const press=label=>page.getByRole("button",{name:label,exact:true}).click();
     const raw=()=>page.evaluate(()=>localStorage.getItem("entreno.data"));
     await page.goto(origin);await page.waitForFunction(()=>navigator.serviceWorker.controller);
-    assert.match(await page.locator("script").first().getAttribute("src"),/6\.3/);
+    assert.match(await page.locator("script").first().getAttribute("src"),/7\.2/);
     await press("VER ENTRENAMIENTO A");await press("COMENZAR ENTRENAMIENTO");
     const set=page.locator(".set-card").first();
     await set.locator('[data-field=weight]').fill("42.5");
@@ -665,27 +779,27 @@ async function releaseUpgradeScenario(browser) {
     await page.evaluate(async()=>{
       const r=await navigator.serviceWorker.ready;
       for(let i=0;i<100&&!r.waiting;i++)await new Promise(resolve=>setTimeout(resolve,100));
-      if(!r.waiting)throw Error("Falta worker 7.2");
+      if(!r.waiting)throw Error("Falta worker 7.5");
     });
     await page.close();
     const next=await context.newPage();await next.goto(new URL("/probe",origin).href);
     await next.evaluate(async()=>{
       const reg=await navigator.serviceWorker.getRegistration("/entreno/");
       for(let i=0;i<100;i++){
-        if(reg.active?.state==="activated"&&!reg.waiting&&!(await caches.has("entreno-3p1-static-6.3"))&&await caches.has("entreno-3p1-static-7.2"))return;
+        if(reg.active?.state==="activated"&&!reg.waiting&&!(await caches.has("entreno-3p1-static-7.2"))&&await caches.has("entreno-3p1-static-7.5"))return;
         await new Promise(resolve=>setTimeout(resolve,100));
       }
-      throw Error("Falta relevo 7.2");
+      throw Error("Falta relevo 7.5");
     });
     await context.setOffline(true);
     assert.ok((await next.goto(origin)).fromServiceWorker());
-    assert.match(await next.locator("script").first().getAttribute("src"),/7\.2/);
+    assert.match(await next.locator("script").first().getAttribute("src"),/7\.5/);
     assert.equal(await next.evaluate(()=>localStorage.getItem("entreno.data")),saved);
     assert.equal(await next.evaluate(k=>localStorage.getItem(k),key),saved);
     await next.getByRole("button",{name:"REANUDAR SESIÓN",exact:true}).click();
     assert.equal(await next.locator(".set-card").first().locator('[data-field=weight]').inputValue(),"70");
     assert.equal(await next.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history[0].exercises[0].workingSets[0].weight),"42.5");
-    console.log("✓ Actualización real 6.3 → 7.2, historial, copia y sesión pausada intactos sin red");
+    console.log("✓ Actualización real 7.2 → 7.5, historial, copia y sesión pausada intactos sin red");
   } finally {previousRelease=false;await context.close();}
 }
 
@@ -694,12 +808,15 @@ try {
   const onlyUpgrade = process.argv.includes("--upgrade-only");
   const onlyPwa=process.argv.includes("--pwa-only");
   const onlyCoach=process.argv.includes("--coach-only");
-  const channels = process.argv.slice(2).filter(arg => !["--planning-only","--upgrade-only","--pwa-only","--coach-only"].includes(arg));
+  const onlyJournal=process.argv.includes("--journal-only");
+  const channels = process.argv.slice(2).filter(arg => !["--planning-only","--upgrade-only","--pwa-only","--coach-only","--journal-only"].includes(arg));
   for (const channel of channels.length ? channels : ["chrome","msedge"]) {
     const browser = await chromium.launch({ channel, headless:true, chromiumSandbox:true });
     try {
       for (const [width,height] of onlyUpgrade?[]:[[390,844],[1280,800],[375,812],[430,932]]) {
         if(onlyPwa){await pwaScenario(browser,width,height);console.log(`✓ ${channel} ${width}×${height} · PWA, foco y permisos`);continue;}
+        if(!onlyPlanning && !onlyCoach)await journalScenario(browser,width,height);
+        if(onlyJournal){console.log(`✓ ${channel} ${width}×${height} · informes y equipo`);continue;}
         if(!onlyPlanning)await coachScenario(browser,width,height);
         if(onlyCoach){console.log(`✓ ${channel} ${width}×${height} · entrenador y semana`);continue;}
         if (!onlyPlanning) await flexibleScenario(browser,width,height);
@@ -710,7 +827,7 @@ try {
         if (!onlyPlanning) await pwaScenario(browser,width,height);
         console.log(`✓ ${channel} ${browser.version()}, ${width}×${height} · ${onlyPlanning ? "planificación" : "sesión, ciclo y experiencia adaptativa"}`);
       }
-      if(!onlyPlanning && !onlyPwa && !onlyCoach)await releaseUpgradeScenario(browser);
+      if(!onlyPlanning && !onlyPwa && !onlyCoach && !onlyJournal)await releaseUpgradeScenario(browser);
     } finally { await browser.close(); }
   }
 } finally { server.close(); }

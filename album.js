@@ -117,5 +117,5 @@ async function show(panel) {
     } catch(e) { notify(e instanceof SyntaxError?"Archivo no válido":e.message); }
   }
   document.addEventListener("toggle",e=>{if(e.target.matches?.(".album"))void show(e.target);},true);
-  return {panel,handle};
+  return {panel,handle,read:()=>transact()};
 })();

@@ -43,6 +43,10 @@ function recentEquipment(id) {
 function quickEquipment(ex,index,template) {
   if (Insights.identified(ex.variant) || !template || ex.status==="completed") return "";
   const labels=recentEquipment(ex.id);
+  for (const [k,p] of Object.entries(state.settings.gear||{})) {
+    if (k.startsWith(ex.id+"|") && offeredEquipment(ex.id,p.label) &&
+        !labels.some(l=>Insights.variant(l)===Insights.variant(p.label))) labels.push(p.label);
+  }
   if(ex.id==="3p1-plano") {
     // Máquina sin número abre las opciones para identificarla; no mezcla su historial.
     for (const label of ["Máquina","Mancuernas"]) if (!labels.some(item=>Insights.variant(item)===Insights.variant(label))) labels.push(label);
@@ -117,7 +121,7 @@ function suggestionCard(ex,index) {
     ${conditional?.targets?.[i] && untouched(set)?`<p class="small"><b>Si repites ${escapeHtml(equipment)}:</b> ${kgText(conditional.targets[i].weight)} × ${conditional.targets[i].reps}. Confirma el equipo de hoy arriba.</p>`:""}
     ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}
     ${goal?`${action}<small>Solo se copia el peso en una serie vacía.</small>`:""}
-    ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label><button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;
+    ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label>${Equipment.stepHint(ex)}<button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;
 }
 function refreshCoach(control,ex) {
   const repeat=control.closest?.(".set-card")?.querySelector(".repeat");
@@ -348,7 +352,7 @@ function renderEvolution() {
     <p class="small muted">Volumen: kg anotados × reps realizadas; en búlgaras se suman ambos lados y se usa la pierna de menos reps para comparar rendimiento. 1RM: estimación Epley solo en básicos con barra libre, 2–10 reps y RIR registrado 0–2.</p>
     ${records.length?`<details><summary>Series por sesión (${records.length})</summary>${records.slice(-cap).reverse().map(p=>`<p class="small"><strong>${p.date}</strong> · ${p.rows.map(rowText).join(" · ")}<br>${fmtN(p.rows.reduce((n,r)=>n+r.volume,0))} kg·rep registrados</p>`).join("")}${cap<records.length?'<button class="button secondary" data-action="more-series">Ver más series</button>':""}</details>`:""}</section>
     <details class="panel compact"><summary>Registros de recuperación <small>${latestWell.length} en el periodo</small></summary>${latestWell.map(w=>`<p class="small"><strong>${w.date}</strong> · ${Object.keys(wellLabels).filter(k=>w[k]).map(k=>wellLabels[k]+": "+escapeHtml(w[k])).join(" · ")} ${escapeHtml(w.note||"")}</p>`).join("")||"Sin registros."}</details>
-    ${bodyPanel()}${Album.panel()}${linkPanel()}`;
+    ${Journal.panel()}${bodyPanel()}${Album.panel()}${linkPanel()}`;
 }
 
 function featureClick(button) {

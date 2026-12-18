@@ -13,6 +13,109 @@ export function verifyInsights(api,check,saved) {
   const base=[entry(a,0,"2026-03-26"),entry(a,0,"2026-04-02")], exercise=base[0].exercises[0];
   const rec=(hist=base,w,settings=config)=>I.suggest(exercise,hist,settings,w,today);
   const recent=(weights,reps=8)=>weights.map((w,i)=>entry(a,0,I.plus(today,(i-weights.length)*3),w,reps));
+  const {Journal:J,Equipment:G}=api;
+  const series=(reps,index=0,v="Barra")=>reps.map((r,i)=>entry(a,index,I.plus(today,(i-reps.length)*3),60,r,v));
+  const trend=hist=>J.signals(hist,"2026-03-01",today)[0]?.kind;
+  check("Señales: caída aislada, repetida, pausa, avance de kilos, reps o RIR y estabilidad al techo",()=>{
+    assert.equal(trend(series([10,9])),"dip");
+    assert.equal(trend(series([10,9,8])),"decline");
+    assert.equal(trend(series([8,8,8])),"steady");
+    assert.equal(trend(series([8,8,8,8])),"flat");
+    assert.equal(trend(series([10,10,10,10])),"steady");
+    assert.equal(trend(series([8,9])),"reps");
+    assert.equal(trend(recent([60,62.5])),"load");
+    const h=series([8,8]);
+    h[1].exercises[0].workingSets[0].actualRir="3";
+    assert.equal(trend(h),"margin");
+    assert.equal(trend([entry(a,0,"2026-02-20"),h[1]]),"reset");
+    assert.equal(J.signals(h,"2026-04-01","2026-04-30")[0].kind,"margin");
+  });
+  check("La caída exige días distintos, equipo y prescripción iguales, RIR y efectivas completas",()=>{
+    for (const change of [{completed:false},{actualRir:""},{linked:true},{variant:"Máquina 10"},{minReps:8}]) {
+      const hist=series([10,9,8]);
+      Object.assign(hist.at(-1).exercises[0].workingSets[0],change);
+      assert.notEqual(trend(hist),"decline");
+    }
+    const hist=series([10,9,8]);hist[2].exercises[0].status="skipped";
+    assert.equal(trend(hist),"dip");
+    assert.equal(trend(series([10,9,8],0,"Máquina")),undefined);
+    assert.equal(trend([entry(a,0,today),entry(a,0,today,60,8)]),undefined);
+    assert.equal(trend(series([10,9,8],2,"Barra")),undefined);
+  });
+  check("Recuperación global requiere ejercicios distintos y evidencia reciente; prevalecen las molestias",()=>{
+    const history=[...series([10,9,8]),...series([10,9,8],1,"Máquina 2")];
+    const rows=J.signals(history,"2026-03-01",today);
+    const logs=[{date:today,fatigue:"Alta"},{date:I.plus(today,-5),energy:"Baja"},{date:I.plus(today,-2),note:"nota"}];
+    const r=J.recovery(rows,logs,today);
+    assert.equal(r.dips,2);assert.equal(r.recorded,2);assert.match(r.text,/descarga/);
+    assert.doesNotMatch(J.recovery(rows,[],today).text,/descarga/);
+    assert.equal(J.recovery(rows,logs,I.plus(today,16)).text,"");
+    assert.equal(J.recovery([rows[0],rows[0]],logs,today).dips,1);
+    logs[0].pain="Articular";assert.match(J.recovery(rows,logs,today).text,/articular/);
+  });
+  check("Informes de Madrid: cambio de año, mes bisiesto, parciales, D, sin efectivas, inmutabilidad",()=>{
+    assert.deepEqual(plain(J.period("2026-01-01","week-prev")),{from:"2025-12-22",to:"2025-12-28"});
+    assert.deepEqual(plain(J.period("2024-03-08","month-prev")),{from:"2024-02-01",to:"2024-02-29"});
+    const hist=[entry(a,0,"2026-04-01"),entry(d,1,"2026-04-02"),entry(b,0,"2026-04-03"),entry(c,1,"2026-04-07")];
+    hist[2].exercises[0].status="skipped";
+    const raw=JSON.stringify(hist);
+    const r=J.summary(hist,[],[],"2026-04-01",today);
+    assert.equal(r.sessions,2);assert.equal(r.partial,2);assert.equal(r.sets,5);
+    assert.deepEqual(plain(r.coverage.map(x=>x.partial)),[1,0,0,1]);
+    assert.equal(JSON.stringify(hist),raw);
+  });
+  check("Salto observado exige repetición, equipo exacto y sesiones completas sin vínculos",()=>{
+    const h=recent([60,62.5,65,65]);
+    assert.equal(G.observations(exercise,h,today).step,2.5);
+    assert.equal(G.observations(exercise,h.slice(1),today).step,null);
+    assert.equal(G.observations({...exercise,variant:"Máquina 2"},h,today).step,null);
+    h[1].exercises[0].workingSets[0].linked=true;
+    assert.equal(G.observations(exercise,h,today).step,null);
+  });
+  check("Ficha V5 y validación: guardar/importar, coma decimal, fotos por referencia, saltos y pesos atípicos",()=>{
+    const before=api.getState(),data=api.defaults();
+    const hist=recent([60,60],10);
+    data.history=hist;
+    const profile={label:"Barra",seat:"2",back:"vertical",notes:"<prueba>",weights:[60,65],photo:"foto-1"};
+    data.settings.gear={[exercise.id+"|barra"]:profile};
+    api.setState(data);
+    const copy=api.storage.import(api.storage.export(data));
+    assert.deepEqual(plain(copy),plain(data));
+    assert.deepEqual(plain(G.parseWeights("12,5 10 15 10")),[10,12.5,15]);
+    for(const text of ["0","-1","1.2.3","1,5,6","30 x 2","99999"])assert.equal(G.parseWeights(text),null);
+    for(const change of [{weights:[60,60]},{photo:"../x"},{seat:1},{label:"Máquina"}]) {
+      const invalid=structuredClone(data);
+      Object.assign(invalid.settings.gear[exercise.id+"|barra"],change);
+      assert.throws(()=>api.storage.validate(invalid),/equipo/);
+    }
+    assert.equal(G.profile({...exercise,variant:"Máquina 4"}),undefined);
+    assert.match(G.panel(exercise,0),/&lt;prueba&gt;/);
+    const pending=api.createSession(a).exercises[0];pending.variant="Barra";
+    const plan=G.available(pending,rec(hist));
+    assert.equal(plan.kind,"hold");assert.equal(plan.weight,60);
+    assert.equal(G.available(exercise,rec(hist,{pain:"Articular"})).targets,undefined);
+    profile.weights=[65,70];
+    assert.equal(api.priorWeight(pending,0),null);
+    assert.equal(api.suggestedWarmupWeight(pending,{targetLoadPercent:50}),null);
+    assert.equal(G.available(pending,rec(hist)).targets,undefined);
+    profile.weights=[60,65];
+    assert.equal(api.priorWeight(pending,0),60);
+    assert.equal(G.unusual(exercise,{weight:"60"},hist,today),"");
+    assert.match(G.unusual(exercise,{weight:"61"},hist,today),/disponibles/);
+    delete data.settings.gear;
+    assert.match(G.unusual(exercise,{weight:"650"},hist,today),/60 kg/);
+    assert.equal(G.unusual(exercise,{weight:"650",variant:"Máquina 4"},hist,today),"");
+    api.setState(before);
+  });
+  check("Informe: cambio de prescripción no genera bajadas, ni una mejora de RIR equivale a estancamiento",()=>{
+    const h=series([10,9],2,"Mancuernas");
+    h.push(entry(c,1,today,60,8,"Mancuernas"));
+    assert.equal(trend(h),undefined);
+    const stable=series([9,9,9,9]);
+    stable.at(-1).exercises[0].workingSets[2].actualRir="3";
+    assert.equal(trend(stable),"margin");
+    assert.equal(J.recovery([],[],today).text,"");
+  });
   check("Personalización: modera solo con datos comparables y conserva exactamente la propuesta 6.3 si faltan",()=>{
     const hist=recent([60,60,60]),before=JSON.stringify(hist);
     const get=()=>I.coach(exercise,hist,config,null,today);
