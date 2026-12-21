@@ -405,18 +405,18 @@ function progression(ex,now=Date.now(),inSession=state.activeSession?.exercises.
   const history=referenceHistory(ex.id).filter(s=>Date.parse(s.finishedAt)<=now);
   const model=Insights.coach(ex,history,state.settings,wellness,today,recent);
   const plan=inSession ? Insights.liveCoach(ex,model,state.settings,wellness,now,sessionBelowUsual(state.activeSession,now)) : model.plan;
-  return Equipment.available(ex,plan);
+  return Equipment.available(ex,Mentor.adapt(ex,plan,history,today,inSession?state.activeSession:null));
 }
 
 function expectedWorkingWeight(exercise) {
   const current = Number(exercise.workingSets?.[0]?.weight);
-  if (Number.isFinite(current) && current > 0 && variantKey(exercise.workingSets[0].variant ?? exercise.variant) === variantKey(exercise.variant)) return current;
-  const previous = latestExercise(exercise)?.workingSets.find(set => set.completed && Number(set.weight) > 0);
+  if (Number.isFinite(current) && current > 0 && !Mentor.limited(exercise.workingSets[0]) && variantKey(exercise.workingSets[0].variant ?? exercise.variant) === variantKey(exercise.variant)) return current;
+  const previous = latestExercise(exercise)?.workingSets.find(set => set.completed && !Mentor.limited(set) && Number(set.weight) > 0);
   if (previous?.autoSource || previous?.linked) return progression(exercise).targets?.[0]?.weight??null;
   return previous ? Number(previous.weight) : null;
 }
 function suggestedWarmupWeight(exercise, set) {
-  if (Insights.jointWarning(todayWellness())) return null;
+  if (Insights.jointWarning(todayWellness()) || Mentor.discomfort(exercise)) return null;
   const reference = expectedWorkingWeight(exercise);
   if (!reference || !Number.isFinite(set.targetLoadPercent)) return null;
   const weight=Math.round(reference * set.targetLoadPercent / 50) / 2;
@@ -561,6 +561,7 @@ function renderHome() {
     <p class="muted">${last?"Última sesión: "+escapeHtml(last.dayName)+". ":""}A → B → C · D opcional</p>
     ${active ? "" : planningPanel(next)}${nextAction}</section>
     ${active?"":Debrief.panel(last,"home")}
+    ${Readiness.panel(active?activeDay():next)}${wellnessForm()}
     <h2>${active?"Consultar entrenamientos":"Elige qué entrenar hoy"}</h2>
     <p class="small muted">${active?"Reanuda o cierra la sesión actual antes de empezar otra.":"Puedes cambiar el orden. Solo se guardará el entrenamiento que finalices."}</p>
     <section class="day-grid" aria-label="Plantillas de entrenamiento">${workoutProgram.days.map(day => `
@@ -632,7 +633,7 @@ function renderLastWeights(ex) {
       const equipment = String(set.variant ?? prior.variant ?? "").trim() || "Sin identificar";
       const rir = set.actualRir != null && set.actualRir !== "" ? " · RIR " + set.actualRir : "";
       const number = set.number ?? prior.workingSets.indexOf(set) + 1;
-      return `<div>S${escapeHtml(number)} · <b>${escapeHtml(set.weight)} kg × ${escapeHtml(repText(set))}</b>${escapeHtml(rir)} · ${escapeHtml(equipment)}${set.autoSource?" · recuperada automáticamente":set.inferredEquipment?" · equipo inferido, verifica":set.linked?" · vinculada":""}</div>`;
+      return `<div>S${escapeHtml(number)} · <b>${escapeHtml(set.weight)} kg × ${escapeHtml(repText(set))}</b>${escapeHtml(rir)} · ${escapeHtml(equipment)}${Mentor.limited(set)?" · incidencia, solo registro":""}${set.autoSource?" · recuperada automáticamente":set.inferredEquipment?" · equipo inferido, verifica":set.linked?" · vinculada":""}</div>`;
     });
     const warmups = (prior.warmupSets || []).filter(set => set.status === "completed" && matches(set));
     const warmupText = warmups.map(set => `${set.weight ?? "—"} kg × ${set.reps || "—"} · ${set.variant ?? prior.variant ?? ""}`).join(" · ");
@@ -653,7 +654,7 @@ function renderExercise(ex, exIndex, day) {
   const maxReps = Math.max(...ex.workingSets.map(set => set.maxReps));
   return `<details class="exercise-card ${done ? "done" : ""} ${skipped ? "skipped" : ""} ${current ? "current" : ""}" data-exercise="${exIndex}" ${current || skipped ? "open" : ""}>
     <summary class="exercise-summary"><div><span class="badge ${done ? "accent" : skipped ? "warning" : ""}">${label}</span><h3>${escapeHtml(ex.name)}</h3><div class="exercise-meta"><span>${ex.warmupSets.length} aprox. · ${ex.workingSets.length} efectivas</span><span>${minReps}-${maxReps} reps${ex.note ? " por pierna" : ""}</span><span>RIR ${escapeHtml(ex.workingSets.map(set=>set.targetRir).join(" / "))}</span><span>Entre series: ${formatTime(ex.restSeconds)}</span><span>Al siguiente: ${formatTime(ex.transitionRestSeconds)}</span></div></div></summary>
-    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${uncertainPanel(ex.id)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${recommendation}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
+    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${recommendation}${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${uncertainPanel(ex.id)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
 }
 
 function variantTag(record) {
@@ -744,6 +745,7 @@ function renderSet(set, exIndex, setIndex) {
     ${workingRepInputs(set, exIndex, setIndex, false)}</div>
     ${shortcutButtons(state.activeSession.exercises[exIndex],exIndex,setIndex)}
     <label>RIR realizado <span class="muted">(opcional)</span></label><div class="rir-picker" role="group" aria-label="RIR realizado">${["0","1","2","3","4+"].map(v=>`<button type="button" data-action="set-rir" data-exercise="${exIndex}" data-set="${setIndex}" data-value="${v}" class="${set.actualRir===v ? "selected" : ""}">${v}</button>`).join("")}</div>
+    ${Mentor.controls(set,exIndex,setIndex)}
     <button type="button" class="button full ${set.completed ? "secondary" : ""}" data-action="toggle-set" data-exercise="${exIndex}" data-set="${setIndex}">${set.completed ? "DESMARCAR SERIE" : "✓ COMPLETAR SERIE"}</button></article>`;
 }
 
@@ -779,7 +781,7 @@ function renderHistorySet(set, exerciseIndex, setIndex, editing) {
     const values = recorded ? `${escapeHtml(set.weight || "—")} kg × ${escapeHtml(repText(set))}${variantTag(set)} · RIR obj. ${escapeHtml(set.targetRir)}${set.actualRir != null && set.actualRir !== "" ? " · real " + escapeHtml(set.actualRir) : ""}` : "";
     return `<div class="history-set">${set.completed ? "" : "Serie no completada" + (values ? " · " : "")}${values}</div>`;
   }
-  return `<article class="history-edit-set"><div class="set-top"><span class="set-title">S${escapeHtml(set.number)}${variantTag(set)}</span><span class="target-rir">RIR OBJ. ${escapeHtml(set.targetRir)}</span></div><div class="set-inputs"><label class="input-suffix">Peso<input data-history-field="weight" data-series="working" data-exercise="${exerciseIndex}" data-set="${setIndex}" type="number" inputmode="decimal" min="0" step="any" value="${escapeHtml(set.weight)}"><span>kg</span></label>${workingRepInputs(set, exerciseIndex, setIndex, true)}</div><label>RIR realizado <span class="muted">(opcional)</span></label><div class="rir-picker" role="group" aria-label="RIR realizado de la serie ${escapeHtml(set.number)}">${["0","1","2","3","4+"].map(value=>`<button type="button" data-action="history-rir" data-exercise="${exerciseIndex}" data-set="${setIndex}" data-value="${value}" class="${set.actualRir===value?"selected":""}">${value}</button>`).join("")}</div></article>`;
+  return `<article class="history-edit-set"><div class="set-top"><span class="set-title">S${escapeHtml(set.number)}${variantTag(set)}</span><span class="target-rir">RIR OBJ. ${escapeHtml(set.targetRir)}</span></div><div class="set-inputs"><label class="input-suffix">Peso<input data-history-field="weight" data-series="working" data-exercise="${exerciseIndex}" data-set="${setIndex}" type="number" inputmode="decimal" min="0" step="any" value="${escapeHtml(set.weight)}"><span>kg</span></label>${workingRepInputs(set, exerciseIndex, setIndex, true)}</div><label>RIR realizado <span class="muted">(opcional)</span></label><div class="rir-picker" role="group" aria-label="RIR realizado de la serie ${escapeHtml(set.number)}">${["0","1","2","3","4+"].map(value=>`<button type="button" data-action="history-rir" data-exercise="${exerciseIndex}" data-set="${setIndex}" data-value="${value}" class="${set.actualRir===value?"selected":""}">${value}</button>`).join("")}</div>${Mentor.controls(set,exerciseIndex,setIndex,true)}</article>`;
 }
 
 function renderSettings() {
@@ -810,7 +812,9 @@ function updateInput(input) {
   if (persist() && changed && input.dataset.series==="working") refreshCoach(input,exercise);
 }
 function recordEntry(s,exercise,set,data,value) {
+  if (data.series==="working" && value!=="") Mentor.capture(exercise,+data.exercise,+data.set,set);
   set[data.field]=value;
+  if (untouched(set)) delete set.coachGoal;
   s.entryPosition={exercise:Number(data.exercise),set:Number(data.set),series:data.series==="warmup"?"warmup":"working"};
   if ("variant" in exercise) {
     if (untouched(set)) delete set.variant;
@@ -1198,6 +1202,7 @@ document.addEventListener("click", event => {
   const button=event.target.closest("button");if(!button)return;const {action}=button.dataset;
   if(button.dataset.route){route=button.dataset.route;selectedDayId=null;render();return;}
   if(!storage.readError && trackingAction(button))return;
+  if(!storage.readError && action==="form-mark") return Mentor.mark(button);
   if(!storage.readError && featureClick(button))return;
   if(action==="skip-optional")skipOptional();
   else if(action==="save-exercise-options")saveExerciseOptions(button);
@@ -1209,9 +1214,10 @@ document.addEventListener("click", event => {
     const session=state.activeSession, exercise=Number(button.dataset.exercise), index=Number(button.dataset.set);
     const ex=session?.exercises[exercise], set=ex?.workingSets[index];
     if(set){
+      Mentor.capture(ex,exercise,index,set);
       set.actualRir=set.actualRir===button.dataset.value?"":button.dataset.value;
       session.entryPosition={exercise,set:index,series:"working"};
-      if(untouched(set)) delete set.variant;
+      if(untouched(set)) { delete set.variant;delete set.coachGoal; }
       else if(set.actualRir && "variant" in ex) set.variant ??= ex.variant;
       if(persist()) {
         button.parentElement.querySelectorAll("button").forEach(b=>b.classList.toggle("selected",b.dataset.value===set.actualRir));

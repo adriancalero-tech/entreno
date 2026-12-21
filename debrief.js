@@ -24,6 +24,7 @@ const Debrief=(()=>{
   function compare(ex,sets,prior,date) {
     const note=text=>({text});
     const label=sets[0].label;
+    if (sets.some(s=>Mentor.limited(s.set))) return note("Sin comparación por la técnica o incidencia anotada.");
     if (!I.identified(label) || !offeredEquipment(ex.id,label) ||
         sets.some(s=>I.variant(s.label)!==I.variant(label) || s.set.linked)) return note("Sin comparación: confirma el mismo equipo en todas las series.");
     if (sets.length!==ex.workingSets.length || sets.some(s=>!s.reps || !s.effort)) return note("");
@@ -64,6 +65,8 @@ const Debrief=(()=>{
   }
 
   function focus(ex,sets) {
+    if (sets.some(s=>Mentor.pain(s.set))) return [-2,"Molestia registrada. No se propone una subida."];
+    if (sets.some(s=>Mentor.limited(s.set))) return [-1,"Revisa la técnica o incidencia registrada. No se usa para justificar subidas."];
     const hard=sets.find(s=>s.effort==="hard"), low=sets.find(s=>s.reps==="low");
     const high=sets.find(s=>s.reps==="high"), invalid=sets.find(s=>!s.row);
     const missing=sets.find(s=>s.needsRir && s.effort===null);
@@ -112,12 +115,13 @@ const Debrief=(()=>{
       warmups:session.exercises.filter(ex=>ex.status!=="skipped").reduce((n,ex)=>n+(ex.warmupSets??[]).filter(s=>s.status==="completed").length,0)};
   }
 
-  function setLine(s,showLabel) {
+  function setLine(s,showLabel,ex) {
     const {set,row}=s;
     const label=showLabel?" · "+(s.label||"Sin equipo identificado"):"";
     const reps=row?kgText(row.weight)+" × "+repText(set):"Datos incompletos";
     const rir=row?.rir!=null?" · RIR "+set.actualRir:s.needsRir?" · Sin RIR":"";
     const notes=[];
+    const coaching=Mentor.describe(ex,set);
     if (s.reps==="low") notes.push("Por debajo del mínimo");
     if (s.reps==="high") notes.push("Por encima del rango");
     if (s.effort==="hard") notes.push("Menos margen");
@@ -125,6 +129,7 @@ const Debrief=(()=>{
     if (s.short) notes.push(s.short+" s entre registros");
     return `<li><b>S${s.index+1}</b><div>${escapeHtml(reps+rir+label)}
       <small>${escapeHtml([s.hasRange?set.minReps+"–"+set.maxReps+" reps":"Sin rango",set.targetRir?"RIR "+set.targetRir:""].filter(Boolean).join(" · "))}</small>
+      ${coaching?`<small>${escapeHtml(coaching)}</small>`:""}
       ${notes.length?`<span>${notes.join(" · ")}</span>`:""}</div></li>`;
   }
   function body(report) {
@@ -139,7 +144,7 @@ const Debrief=(()=>{
         return `<details class="review-item"><summary>${escapeHtml(ex.name)} · ${sets.length}/${ex.workingSets.length}
           <small>${escapeHtml(mixed?"Varios equipos":sets[0].label||"Equipo sin identificar")}</small></summary>
           <p>${escapeHtml(action)}</p>${comparison?`<p class="personal">${escapeHtml(comparison)}</p>`:""}
-          <ul>${sets.map(s=>setLine(s,mixed)).join("")}</ul></details>`;
+          <ul>${sets.map(s=>setLine(s,mixed,ex)).join("")}</ul></details>`;
       }).join("")}
       <small>El intervalo entre registros no mide el descanso real. Las comparaciones usan días anteriores con igual equipo y objetivos. No se evalúa la técnica.</small>`;
   }

@@ -223,7 +223,7 @@ function shortcutButtons(ex,index,i) {
     <span>${title} · ${unit}</span>
     <button class="button secondary" type="button" aria-label="Sumar ${unit} · ${title}" data-action="step-up" data-input="${field}">+</button></div>`;
   const dual="repsRight" in set;
-  const previous=Insights.jointWarning(todayWellness())?null:priorWeight(ex,i);
+  const previous=Insights.jointWarning(todayWellness()) || Mentor.discomfort(ex)?null:priorWeight(ex,i);
   return `<div class="fast" data-index="${index}" data-row="${i}">
     ${controls("weight","Peso",step)}
     ${controls("reps",dual?"Izq.":"Reps","1")}
@@ -236,8 +236,9 @@ function priorWeight(ex,i) {
   const list=Equipment.profile(ex)?.weights;
   const allowed=weight=>list?.length && !list.includes(weight)?null:weight;
   const previous=ex.workingSets.slice(0,i).reverse().find(s=>s.completed && Insights.variant(s.variant??ex.variant)===Insights.variant(ex.variant));
-  if (previous) return allowed(Insights.row(previous,ex)?.weight);
+  if (previous) return Mentor.limited(previous)?null:allowed(Insights.row(previous,ex)?.weight);
   const recent=Insights.exposures(referenceHistory(ex.id),ex.id,ex.variant).filter(p=>p.date<=Insights.dateKey()).at(-1);
+  if (recent?.limited) return null;
   if (recent?.linked||recent?.automatic) {
     const goal=progression(ex).targets?.[i];
     if (!goal || goal.weight>recent.rows.at(-1).weight) return null;
@@ -254,7 +255,7 @@ function adjustEntry(button) {
   if (!input) return;
   let value;
   if (button.dataset.action==="repeat-weight") {
-    if (!untouched(set) || Insights.jointWarning(todayWellness())) return;
+    if (!untouched(set) || Insights.jointWarning(todayWellness()) || Mentor.discomfort(ex)) return;
     value=priorWeight(ex,i);
     if(value!==Number(button.dataset.kg)) {renderSession();return notify("La referencia ha cambiado. Revisa el peso.");}
   } else {
@@ -474,7 +475,7 @@ function weeklyReport(history,plans,from,to) {
     }
   }
   for(const {ex,label} of variants.values()) {
-    const all=Insights.exposures(history,ex.id,label).filter(p=>!p.linked && p.date<=to);
+    const all=Insights.exposures(history,ex.id,label).filter(p=>!p.linked && !p.limited && p.date<=to);
     const period=all.filter(p=>p.date>=from);
     if(!period.length)continue;
     const before=Insights.best(all.filter(p=>p.date<from).flatMap(p=>p.rows)), best=Insights.best(period.flatMap(p=>p.rows));

@@ -30,6 +30,7 @@ const Insights = (() => {
     return iso(+d);
   }
   const fields = {energy:["Baja","Media","Alta"],fatigue:["Baja","Media","Alta"],soreness:["Leves","Moderadas","Intensas"],pain:["Ninguna","Muscular","Articular"],left:["Sin molestias","Fatiga muscular","Fatiga alta","Molestia articular"]};
+  Object.assign(fields,{sleep:["Malo","Regular","Bueno"],stress:["Bajo","Medio","Alto"],motivation:["Baja","Media","Alta"],available:["15","30","35","45","60","75","90","120"]});
   function validateExtras(data) {
     const {plans,wellness} = data;
     if (!Array.isArray(plans) || !Array.isArray(wellness)) throw Error("Faltan agenda o registros de recuperación.");
@@ -186,7 +187,8 @@ const Insights = (() => {
         if ((rows.length || includeIncomplete && sets.length) && Number.isFinite(end)) {
           const at=sets.reduce((latest,set)=>{const t=Date.parse(set.completedAt);return Math.max(latest,Number.isFinite(t)&&t<=end?t:end);},-Infinity);
           out.push({date:dateKey(at),at,rows,ex,linked:sets.some(t=>t.linked===true),
-            automatic:sets.some(t=>typeof t.autoSource==="string"),full:rows.length===ex.workingSets.length});
+            automatic:sets.some(t=>typeof t.autoSource==="string"),limited:sets.some(Mentor.limited),
+            full:rows.length===ex.workingSets.length && !sets.some(Mentor.limited)});
         }
       }
     }
@@ -196,6 +198,7 @@ const Insights = (() => {
   const jointWarning=w=>w?.pain==="Articular" || w?.left==="Molestia articular";
   function caution(w,lower) {
     if (jointWarning(w)) return "Has registrado molestia articular. Evita forzar la progresión; no se propone una carga.";
+    if (w?.sleep==="Malo" && w?.stress==="Alto") return "Sueño malo y estrés alto registrados. Revisa tus sensaciones antes de buscar una subida.";
     if (w?.energy==="Baja" || w?.fatigue==="Alta" || w?.soreness==="Intensas" || w?.pain==="Muscular" || (lower && ["Fatiga alta","Fatiga muscular"].includes(w?.left))) return "La recuperación registrada hoy aconseja no subir la carga.";
     return "";
   }
@@ -254,13 +257,13 @@ const Insights = (() => {
         variant(t.variant??e.variant)===variant(ex.variant) &&
         (t.completed || [t.weight,t.reps,t.repsRight,t.actualRir].some(v=>v!=null && v!=="")))));
     const linked=from && evidence.slice(evidence.indexOf(from)).some(p=>p.linked);
-    const blocked=skipped || linked || bridge?.some(p=>!compatible(p));
+    const blocked=skipped || linked || bridge?.some(p=>p.limited || !compatible(p));
     const plan=decide(ex,blocked || !last ? evidence : matching,settings,well,today,overlap);
     const latest=evidence.at(-1);
     // Las referencias heredadas válidas que no tienen la misma prescripción
     // pueden orientar la primera carga, nunca autorizar una subida.
     if ((!last||blocked) && (!last||last.rows.every((r,i)=>!tooHard(r,ex.workingSets[i]))) &&
-        !plan.targets && latest?.rows.length && (latest.automatic||latest.linked) &&
+        !plan.targets && latest?.rows.length && !latest.limited && (latest.automatic||latest.linked) &&
         !samePlan(latest,ex) && !caution(well,ex.group==="lower") && days(latest.date,today)<=21 &&
         latest.rows.every(r=>r.weight>0 && r.weight===latest.rows[0].weight &&
           ex.workingSets.every(t=>r.reps>=t.minReps && !effortMiss(r,t)))) {
@@ -304,6 +307,7 @@ const Insights = (() => {
     const falling=paired && repsTotal(last)<repsTotal(previous);
     if (paired) bits.delta=repsTotal(last)-repsTotal(previous);
     if (warn) return hold((falling?"Han bajado las repeticiones a igual carga. ":"")+warn+" Mantén o reduce el esfuerzo según te encuentres.",bits);
+    if (last.limited) return hold("La última referencia tiene una incidencia de ejecución o equipo. Revisa antes de repetir la carga.",bits);
     if (ago>21 || !samePlan(last,ex)) return hold(ago>21?"Han pasado más de 3 semanas. Revalora la carga antes de retomarla.":"Última referencia parcial o con otra prescripción. No hay base para subir.",bits);
     if (recent.some(r=>r.weight<=0)) return hold("Hay series sin lastre. Mantén una ejecución cómoda; no se calcula un aumento en kg.",bits);
     const hard=p=>p.rows.some((r,i)=>tooHard(r,ex.workingSets[i]));
@@ -425,6 +429,7 @@ const Insights = (() => {
     if (ex.workingSets.some(set=>different(set) && (set.completed || set.weight || set.reps || set.repsRight || set.actualRir)))
       return safe("Has cambiado de equipo. Conserva los registros de cada variante por separado; no se propone una carga para esta combinación.");
     if (!completed.length) return plan;
+    if (completed.some(Mentor.limited)) return safe(completed.some(Mentor.pain)?"Has indicado una molestia. No se propone carga para este ejercicio.":"Revisa la ejecución y el equipo. La serie se guarda sin justificar una subida.");
     const latest=completed.sort((a,b)=>Date.parse(a.completedAt)-Date.parse(b.completedAt)).at(-1), r=row(latest,ex);
     if (!r || r.weight<=0 || dateKey(latest.completedAt)!==dateKey(now))
       return safe("Revisa tu referencia de hoy. No hay una serie reciente con carga y repeticiones válidas.");

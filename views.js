@@ -13,7 +13,7 @@ function replaceFeatureState(next) {
   state=next;
   return true;
 }
-const wellLabels={energy:"Energía",fatigue:"Fatiga muscular",soreness:"Agujetas",pain:"Molestias",left:"Pierna izquierda"};
+const wellLabels={energy:"Energía",fatigue:"Fatiga muscular",soreness:"Agujetas",pain:"Molestias",left:"Pierna izquierda",sleep:"Sueño",stress:"Estrés",motivation:"Motivación",available:"Tiempo (min)"};
 function wellnessForm() {
   const date=Insights.dateKey(), w=todayWellness(date) || {};
   return `<details class="panel compact"><summary>Recuperación de hoy <small>${w.date?"Registrada · editar":"Opcional · registrar"}</small></summary>
@@ -29,6 +29,7 @@ function recentEquipment(id) {
     for (const ex of s.exercises) {
       if (ex.id!==id) continue;
       for (const set of Insights.done(ex).reverse()) {
+        if (Mentor.limited(set)) continue;
         const label=String(set.variant??ex.variant??"").trim(), key=Insights.variant(label);
         const date=Insights.dateKey(set.completedAt)||Insights.sessionDate(s);
         if (!Insights.identified(label)||!offeredEquipment(id,label)||label.length>80||!date||date>Insights.dateKey()) continue;
@@ -89,7 +90,7 @@ function homeInsights(next) {
     <p><strong>${recent.sessions} entrenos · ${recent.sets} series efectivas</strong><br><small class="muted">Últimos 7 días · ${last?"Último: "+escapeHtml(last.dayName)+" ("+escapeHtml(Insights.sessionDate(last))+")":"Todavía no hay entrenamientos con efectivas."}</small></p>
     <p class="small"><strong>Agenda:</strong> ${upcoming.map(p=>fmtDay(p.date)+" · "+dayLabel(p.dayId)).join(" / ")||"Sin próximas fechas."}</p>
     <p class="small"><strong>Recuperación:</strong> ${Insights.caution(w,next.exercises.some(ex=>(ex.group||next.group)==="lower"))||(w?"Registro disponible; ajusta el esfuerzo a tus sensaciones.":"Sin registro de hoy.")}</p>
-    ${state.activeSession?"":`<details><summary>Objetivos para ${next.letter} · ${refs.length}</summary>${refs.length?`<p class="small">Primera serie si repites el equipo indicado.</p><ul class="goal-list">${refs.join("")}</ul>`:'<p class="small">Por ahora no hay objetivos de carga. Elige el equipo y registra tus efectivas para recibir propuestas.</p>'}</details>`}</section>${wellnessForm()}`;
+    ${state.activeSession?"":`<details><summary>Objetivos para ${next.letter} · ${refs.length}</summary>${refs.length?`<p class="small">Primera serie si repites el equipo indicado.</p><ul class="goal-list">${refs.join("")}</ul>`:'<p class="small">Por ahora no hay objetivos de carga. Elige el equipo y registra tus efectivas para recibir propuestas.</p>'}</details>`}</section>`;
 }
 const untouched = set => !set.completed && ["weight","reps","repsRight","actualRir"].every(k=>set[k]==null || set[k]==="");
 function personalNote({personal:p,jump}) {
@@ -114,14 +115,20 @@ function suggestionCard(ex,index) {
     : `<button class="button full secondary" disabled>S${i+1} en edición</button>`;
   const trend=s.delta==null?"":` · ${s.delta>0?"+":""}${s.delta} reps totales a igual carga`;
   const targets=goal?s.targets.map((t,j)=>ex.workingSets[j].completed?"":`<span class="goal-set ${i===j?"next":""}">S${j+1} · ${kgText(t.weight)} × ${t.reps}</span>`).join(""):"";
-  return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}">
-    <strong>${title}</strong>
+  const completed=Insights.done(ex);
+  const previous=goal && latestExercise(ex,true);
+  const line=series=>series.map(t=>t.completed?kgText(t.weight)+" × "+repText(t):"–").join("  /  ");
+  return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}" data-position="${i}" data-proposal="${Mentor.goalData(ex,i,s)}">
+    <div class="coach-head"><strong>${title}</strong><small>Serie ${i+1}/${ex.workingSets.length} · ${formatTime(ex.restSeconds)}</small></div>
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
-    <p>${escapeHtml(s.text)}</p>${personalNote(s)}${trendText(s.trend)}
+    <p>${escapeHtml(s.text)}</p>
     ${conditional?.targets?.[i] && untouched(set)?`<p class="small"><b>Si repites ${escapeHtml(equipment)}:</b> ${kgText(conditional.targets[i].weight)} × ${conditional.targets[i].reps}. Confirma el equipo de hoy arriba.</p>`:""}
-    ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}
     ${goal?`${action}<small>Solo se copia el peso en una serie vacía.</small>`:""}
-    ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label>${Equipment.stepHint(ex)}<button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;
+    ${previous && !Insights.done(previous).some(Mentor.limited)?`<small>Anterior · ${escapeHtml(line(previous.workingSets))}</small>`:""}
+    ${completed.length?`<small>Hoy · ${escapeHtml(line(ex.workingSets))}</small>`:""}
+    ${s.personal||s.jump||s.trend?.n||s.ago!=null?`<details class="coach-why"><summary>Tu evolución y referencias</summary>${personalNote(s)}${trendText(s.trend)}
+      ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}</details>`:""}
+    ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details class="coach-step"><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label>${Equipment.stepHint(ex)}<button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;
 }
 function refreshCoach(control,ex) {
   const repeat=control.closest?.(".set-card")?.querySelector(".repeat");
@@ -144,11 +151,12 @@ function refreshCoach(control,ex) {
 function replaceCoach(panel,ex,index) {
   if (!panel) return;
   // Solo cambia la recomendación. Conserva el foco y el ajuste de salto en edición.
-  const options=panel.querySelector("details");
+  const options=panel.querySelector(".coach-step");
   const next=document.createElement("template");
   next.innerHTML=suggestionCard(ex,index);
   const coach=next.content.firstElementChild;
-  if (options) coach.querySelector("details")?.replaceWith(options);
+  if (options) coach.querySelector(".coach-step")?.replaceWith(options);
+  if (panel.querySelector(".coach-why")?.open) coach.querySelector(".coach-why")?.setAttribute("open","");
   panel.replaceWith(coach);
 }
 function calendarDay(key,byDate,plans) {
@@ -310,9 +318,9 @@ function renderEvolution() {
     for (const t of Insights.done(ex)) if (Insights.identified(t.variant)) variants.set(Insights.variant(t.variant),t.variant);
   if (!variants.has(uiStats.variant)) uiStats.variant=variants.keys().next().value||"";
   const all=Insights.exposures(uiStats.id.startsWith("3p1-")?projected:state.history,uiStats.id,uiStats.variant).filter(p=>p.date<=today).sort((a,b)=>a.date.localeCompare(b.date)||a.at-b.at);
-  const records=all.filter(p=>p.date>=from), best=Insights.best(records.flatMap(p=>p.rows)), lifetime=Insights.best(all.flatMap(p=>p.rows));
+  const records=all.filter(p=>p.date>=from && !p.limited), best=Insights.best(records.flatMap(p=>p.rows)), lifetime=Insights.best(all.filter(p=>!p.limited).flatMap(p=>p.rows));
   const ref=records.length?Insights.best(records.at(-1).rows).weight:null;
-  const repPR=all.reduce((top,p)=>p.rows.reduce((n,r)=>r.weight===ref?Math.max(n,r.reps):n,top),0);
+  const repPR=all.filter(p=>!p.limited).reduce((top,p)=>p.rows.reduce((n,r)=>r.weight===ref?Math.max(n,r.reps):n,top),0);
   const metric=p=>{
     if (uiStats.metric==="weight") return Insights.best(p.rows).weight;
     if (uiStats.metric==="volume") return p.rows.reduce((n,r)=>n+r.volume,0);
@@ -345,6 +353,7 @@ function renderEvolution() {
     <label>Medida<select data-feature="metric">${Object.entries(metricNames).map(([id,name])=>opt(id,name,uiStats.metric)).join("")}</select></label>
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
     ${relativeLoad(records)}
+    ${Mentor.profile(uiStats.id,uiStats.variant,from,today)}
     ${replayPanel(uiStats.id,uiStats.variant,from,today)}
     ${change===null?"":`<p class="small">Cambio entre los dos últimos valores comparables: ${change>0?"+":""}${fmtN(change)} ${unit}.</p>`}
     ${best?"<p>Mejor serie del periodo: <strong>"+rowText(best)+"</strong></p>":"<p>No hay series comparables en este periodo.</p>"}
@@ -404,6 +413,7 @@ function featureClick(button) {
         renderSession();notify("La serie ha cambiado. Revisa la propuesta actual.");return true;
       }
       const next=structuredClone(active);
+      Mentor.capture(ex,index,i,next.exercises[index].workingSets[i],true);
       Object.assign(next.exercises[index].workingSets[i],{weight:String(suggested.weight),variant:ex.variant});
       if (!replaceFeatureState({...state,activeSession:next})) return true;
     }

@@ -183,6 +183,24 @@ dialog::backdrop { background: rgb(0 0 0 / 75%); backdrop-filter: blur(3px); }
 .personal,.week-pick { border-left:3px solid var(--accent); background:var(--surface-2); padding:10px 12px; margin:10px 0; border-radius:0 10px 10px 0; }
 .personal b,.week-pick b { color:var(--accent); }
 .coach .personal { background:var(--surface); }
+.coach-head,.muscle { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.coach-head { flex-wrap:wrap; }
+.coach-head strong,.trainer-profile b,.readiness > summary { color:var(--accent); }
+.coach:not(.available) .coach-head strong,.muscle .attention { color:var(--warning); }
+.coach > small,.muscle small,.readiness small,.trainer-profile small,.form-check small { display:block; font-size:.8rem; color:#b6c0cb; margin-top:5px; font-weight:500; }
+.coach .goal-set.next { font-size:1.13rem; padding:9px; }
+.form-check { margin:10px 0; font-size:.83rem; }
+.form-check div { display:flex; flex-wrap:wrap; gap:4px; padding-top:5px; }
+.form-check button { flex:1 1 auto; background:var(--surface-2); color:var(--text); border-radius:9px; border:1px solid var(--border); min-height:44px; padding:4px; }
+.form-check button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--accent-dark); }
+.form-check summary,.readiness summary,.trainer-profile summary { padding:11px 0; min-height:44px; cursor:pointer; font-weight:700; }
+.readiness.panel { padding:6px 16px; }
+.readiness,.trainer-profile { overflow-wrap:anywhere; }
+.muscle,.trainer-profile li { font-size:.87rem; padding:10px 0; border-top:1px solid var(--border); }
+.muscle b { text-transform:capitalize; }
+.muscle span { color:var(--muted); max-width:46%; text-align:right; font-size:.81rem; }
+.readiness > small { padding-bottom:12px; }
+.trainer-profile ul { padding:0; list-style:none; }
 .smart-week .slot { display:grid; grid-template-columns: minmax(0,1fr) minmax(145px,55%); align-items:center; min-height:50px; border-bottom:1px solid var(--border); }
 .smart-week .slot span {color:var(--text);font-size:.87rem}
 .smart-week .slot small {font-size:.8rem}

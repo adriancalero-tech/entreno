@@ -18,6 +18,145 @@ export function verifyInsights(api,check,saved) {
   const trend=hist=>J.signals(hist,"2026-03-01",today)[0]?.kind;
   const D=api.Debrief;
   const review=(s,h=[],w=[])=>D.evaluate(s,h,w);
+  const M=api.Mentor,R=api.Readiness;
+  const goal={kind:"reps",weight:60,reps:9,rir:"2",variant:"Barra",copied:true};
+  const trial=(date,weight=60,reps=8,rir="2")=>{
+    const session=entry(a,0,date,weight,reps,"Barra",rir);
+    session.exercises[0].workingSets[0].coachGoal={...goal};
+    return session;
+  };
+  check("7.7 · memoria de propuestas sin inventar objetivos antiguos, resultado recalculado",()=>{
+    const s=trial(today),ex=s.exercises[0],t=ex.workingSets[0];
+    const result=()=>M.outcome(ex,t);
+    assert.equal(result(),"hard");
+    t.reps="9";assert.equal(result(),"good");
+    t.actualRir="4+";assert.equal(result(),"easy");
+    t.weight="62.5";assert.equal(result(),"changed");
+    t.weight="60";t.actualRir="";assert.equal(result(),"unknown");
+    t.formFlags=["Con ayuda"];assert.equal(result(),"form");
+    t.completed=false;assert.equal(result(),null);
+    t.completed=true;ex.status="skipped";assert.equal(result(),null);
+    ex.status="active";t.variant="Barra libre";assert.equal(result(),null);
+    assert.equal(M.trials(base,ex.id,"Barra","2026-03-01",today).length,0);
+  });
+  check("7.7 · modera dos intentos exigentes en días distintos, sin subir ni confundir variantes",()=>{
+    const h=[trial("2026-03-26"),trial("2026-04-02")], ex=h[0].exercises[0];
+    const fresh=api.createSession(a).exercises[0];fresh.variant="Barra";
+    const baseline=I.coach(fresh,h,config,null,today).plan;
+    assert.equal(baseline.kind,"reps");
+    const adjust=history=>M.adapt(fresh,baseline,history,today);
+    assert.equal(adjust(h).targets[0].reps,8);assert.equal(baseline.targets[0].reps,9);
+    assert.equal(adjust([h[0],h[0],trial(today)]),baseline);
+    assert.equal(adjust([...h,trial("2026-04-04",60,9)]),baseline);
+    assert.equal(adjust([h[0],trial("2026-04-04",65,8)]),baseline);
+    assert.equal(adjust([h[0],trial("2025-01-01")]),baseline);
+    const copy=plain(h);
+    for(const change of [{formGrade:"Comprometida"},{variant:"Barra 2"},{actualRir:""},{linked:true},{completed:false},{minReps:7}]) {
+      const altered=plain(copy);
+      Object.assign(altered[0].exercises[0].workingSets[0],change);
+      assert.equal(adjust(altered),baseline);
+    }
+    const before=api.getState();
+    try {
+      api.setState({...api.defaults(),history:h});
+      const p=api.progression(fresh,Date.parse(today+"T16:00:00Z"),false);
+      assert.match(p.text,/dos últimos intentos/);assert.equal(p.targets[0].reps,8);
+      assert.deepEqual(plain(h),copy);
+    } finally {api.setState(before);}
+  });
+  check("7.7 · contexto individual solo con grupos suficientes y sin imputar energía ni intervalos",()=>{
+    const before=api.getState();
+    const history=series([7,7,9,9]);
+    const wellness=history.map((s,i)=>({date:I.sessionDate(s),energy:i<2?"Baja":"Alta"}));
+    const html=()=>M.profile("3p1-inclinado","Barra","2026-03-01",today);
+    try {
+      api.setState({...api.defaults(),history,wellness:wellness.slice(0,3)});
+      assert.doesNotMatch(html(),/<b>Energía|<b>Trabajo previo/);
+      assert.match(html(),/sin semana previa completa/);
+      history.push(entry(b,0,"2026-03-10"));
+      assert.match(html(),/<b>Trabajo previo/);
+      assert.doesNotMatch(html(),/<b>Energía/);
+      api.setState({...api.defaults(),history,wellness});
+      assert.match(html(),/Baja .*21 reps · RIR 2.*Alta .*27 reps · RIR 2/);
+      assert.doesNotMatch(html(),/Intervalo registrado/);
+      history[3].exercises[0].workingSets[0].formGrade="Mejorable";
+      assert.doesNotMatch(html(),/Medias a igual carga/);
+    } finally {api.setState(before);}
+  });
+  check("7.8 · técnica e incidencias mantienen las efectivas sin justificar subidas",()=>{
+    const h=series([10,10]),ex=h[1].exercises[0],t=ex.workingSets[0];
+    const result=()=>I.suggest(ex,h,config,null,today);
+    assert.equal(result().kind,"raise");
+    t.formGrade="Limpia";assert.equal(result().kind,"raise");
+    for(const grade of ["Mejorable","Comprometida"]) {
+      t.formGrade=grade;
+      assert.equal(I.count(h[1]),3);assert.equal(result().kind,"hold");
+      assert.equal(I.comparableDays(ex,I.exposures(h,ex.id,ex.variant,true),today).length,0);
+    }
+    delete t.formGrade;
+    for(const f of ["Con ayuda","Otra máquina","Fallo de agarre","Recorrido incompleto","Molestia"]) {
+      t.formFlags=[f];assert.equal(result().kind,"hold");
+      assert.match(api.Debrief.body(review(h[1])),new RegExp(f));
+    }
+    assert.equal(api.suggestedWarmupWeight(ex,ex.warmupSets[0]),null);
+  });
+  check("7.8 · el ajuste en directo distingue músculos comunes y los avisos no se deshacen",()=>{
+    const active=entry(a,0,today), [ex,back,press]=active.exercises;
+    const plan={kind:"raise",targets:[{weight:65,reps:9}]};
+    const checkPlan=target=>M.adapt(target,plan,[],today,active);
+    ex.workingSets[1].formFlags=["Con ayuda"];
+    assert.equal(checkPlan(press).targets,undefined);
+    assert.equal(checkPlan(back),plan);
+    const limited={kind:"hold",text:"Sin carga"};
+    assert.equal(M.adapt(back,limited,[],today,active),limited);
+    ex.status="skipped";assert.equal(checkPlan(press),plan);
+    press.workingSets[0].formFlags=["Molestia"];
+    assert.equal(checkPlan(press).targets,undefined);
+  });
+  check("7.8 · otra máquina nunca alimenta repetir peso, calentamiento ni récords",()=>{
+    const before=api.getState();
+    try {
+      const old=entry(a,0,"2026-03-26"),s=entry(a,0,"2026-04-02",65);
+      const fresh=api.createSession(a).exercises[0];fresh.variant="Barra";
+      api.setState({...api.defaults(),history:[s,old]});
+      assert.equal(api.priorWeight(fresh,0),65);
+      for (const t of s.exercises[0].workingSets) t.formFlags=["Otra máquina"];
+      assert.equal(api.priorWeight(fresh,0),null);
+      assert.equal(api.suggestedWarmupWeight(fresh,fresh.warmupSets[0]),null);
+      assert.equal(api.weeklyReport([s,old],[],"2026-04-01",today).highlights.length,0);
+      assert.equal(I.count(s),3);
+    } finally {api.setState(before);}
+  });
+  check("7.9 · mapa: trabajo principal, indirecto y parcial sin futuras ni omitidas",()=>{
+    const s=trial(today),now=Date.parse(today+"T12:00:00Z");
+    const ex=s.exercises[0];ex.workingSets[0].actualRir="0";
+    ex.workingSets[1].completed=false;
+    const prev=trial("2026-04-04");prev.exercises[0].status="skipped";
+    const snapshot=JSON.stringify(s);
+    const m=R.review([s,prev,trial("2026-04-06")],[],now);
+    const g=name=>m.groups.find(x=>x.name===name);
+    assert.deepEqual([g("pectorales").direct,g("pectorales").hard,g("pectorales").hours],[2,1,2]);
+    assert.deepEqual([g("hombros").direct,g("hombros").indirect],[0,2]);
+    assert.equal(g("espalda").status,"Sin datos recientes");
+    assert.equal(JSON.stringify(s),snapshot);
+    const optional=entry(d,5,today,20,10,"");
+    assert.ok(R.review([optional],[],now).groups.every(x=>!x.direct&&!x.indirect));
+    const multi=R.review([...series([10,9,8]),...series([10,9,8],1)],[],now);
+    assert.match(multi.pattern,/grupos distintos/);
+    assert.equal(multi.groups.find(x=>x.name==="hombros").dips.size,0);
+  });
+  check("7.9 · sueño, estrés, motivación y tiempo con V5, recuperación e historial intactos",()=>{
+    const w={date:today,sleep:"Malo",stress:"Alto",motivation:"Baja",available:"35"};
+    const h=trial(today);h.exercises[0].workingSets[0].formGrade="Limpia";
+    const data={...api.defaults(),history:[h],wellness:[w]};
+    const before=JSON.stringify(data);
+    assert.deepEqual(plain(api.storage.import(api.storage.export(data))),plain(data));
+    assert.equal(JSON.stringify(data),before);
+    assert.match(I.caution(w,false),/estrés alto/);
+    assert.equal(I.caution({available:"35",motivation:"Baja"},false),"");
+    assert.match(I.caution({...w,pain:"Articular"},false),/articular/);
+    assert.throws(()=>api.storage.validate({...data,wellness:[{...w,stress:"?"}]}),/inválido/);
+  });
   check("Entrenador: solo efectivas, separa omitidas, aproximaciones y pendientes; no muta datos",()=>{
     const s=entry(a,0,today), [ex,skip]=s.exercises;
     ex.warmupSets[0].status="completed";
