@@ -129,6 +129,7 @@ function refreshCoach(control,ex) {
   const set=ex.workingSets[Number(control.dataset.set)];
   // Corregir una efectiva ya confirmada puede cambiar también las cargas restantes.
   if (set.completed) {
+    Debrief.refreshLive();
     for (const card of main.querySelectorAll(".exercise-card")) {
       const index=Number(card.dataset.exercise);
       if (index!==Number(control.dataset.exercise)) replaceCoach(card.querySelector(".coach"),state.activeSession.exercises[index],index);

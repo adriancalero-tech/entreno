@@ -557,5 +557,5 @@ const Insights = (() => {
     return stats;
   }
   return {dateKey,validDay,plus,days,monday,month,fields,validateExtras,sessionDate,done,count,planMatch,forecast,conflicts,ics,variant,identified,row,exposures,best,caution,jointWarning,suggest,forSession,loadStep,primary,aggregate,trend,
-    coach,comparableDays,performance,liveCoach,replay,week,durationHint};
+    coach,comparableDays,profile,performance,liveCoach,replay,week,durationHint};
 })();

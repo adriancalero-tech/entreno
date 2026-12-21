@@ -16,6 +16,98 @@ export function verifyInsights(api,check,saved) {
   const {Journal:J,Equipment:G}=api;
   const series=(reps,index=0,v="Barra")=>reps.map((r,i)=>entry(a,index,I.plus(today,(i-reps.length)*3),60,r,v));
   const trend=hist=>J.signals(hist,"2026-03-01",today)[0]?.kind;
+  const D=api.Debrief;
+  const review=(s,h=[],w=[])=>D.evaluate(s,h,w);
+  check("Entrenador: solo efectivas, separa omitidas, aproximaciones y pendientes; no muta datos",()=>{
+    const s=entry(a,0,today), [ex,skip]=s.exercises;
+    ex.warmupSets[0].status="completed";
+    skip.status="skipped";
+    Object.assign(skip.workingSets[0],{completed:true,weight:"90",reps:"11"});
+    ex.workingSets[0].actualRir="";
+    ex.workingSets[1].completed=false;
+    ex.workingSets[2].reps="5";
+    const snapshot=JSON.stringify(s), r=review(s);
+    assert.deepEqual([r.done,r.items.length,r.warmups,r.skipped,r.missing],[2,1,1,1,1]);
+    assert.deepEqual(plain(r.reps),{within:1,known:2});
+    assert.deepEqual(plain(r.effort),{within:1,known:1});
+    assert.match(r.headline,/S3 · 5 de 6/);
+    assert.doesNotMatch(D.body(r),/90 kg|<b>S2/);
+    assert.equal(JSON.stringify(s),snapshot);
+  });
+  check("Entrenador: esfuerzo exacto, por rango, opcional y sin datos válidos",()=>{
+    const s=entry(a,5,today,20,11,"Mancuernas","1"), ex=s.exercises[5];
+    ex.workingSets[1].actualRir="2";
+    assert.equal(review(s).effort.within,2);
+    Object.assign(ex.workingSets[0],{actualRir:"4+",reps:"13"});
+    ex.workingSets[1].actualRir="0";
+    const r=review(s);
+    assert.match(r.headline,/S2 · RIR 0 frente a 1-2/);
+    assert.match(D.body(r),/Por encima del rango · Más margen/);
+    assert.equal(r.effort.within,0);
+    ex.workingSets[1].weight="";
+    assert.equal(review(s).effort.known,1);
+    for(const [day,i] of [[b,4],[d,5]]) {
+      const optional=review(entry(day,i,today,0,10,"Abdominales",""));
+      assert.deepEqual([optional.effort.known,optional.missing,optional.reps.within],[0,0,2]);
+    }
+  });
+  check("Entrenador: lados, intervalos y prioridad de la recuperación anotada ese día",()=>{
+    const s=entry(c,2,today,10,9,"Mancuernas"), [x,y]=s.exercises[2].workingSets;
+    Object.assign(x,{repsRight:"13",completedAt:today+"T09:30:00Z"});
+    Object.assign(y,{repsRight:"7",completedAt:today+"T09:31:30Z"});
+    const r=review(s,[],[{date:today,pain:"Articular"}]);
+    assert.match(r.headline,/molestia articular/);
+    assert.deepEqual([r.unequal,r.reps.within,r.items[0].sets[1].short],[2,0,90]);
+    assert.match(D.body(r),/90 s entre registros/);
+    assert.match(review(s,[],[{date:I.plus(today,1),pain:"Articular"}]).headline,/S2 · 7 de 8/);
+    y.completedAt=today+"T09:32:30Z";
+    assert.equal(review(s).items[0].sets[1].short,null);
+    delete x.repsRight;
+    assert.equal(review(s).reps.known,1);
+  });
+  check("Entrenador: kilos, repeticiones, margen y mediana por serie solo con el pasado comparable",()=>{
+    const past=series([8,8,9]);
+    const now=entry(a,0,today,60,10);
+    now.exercises[0].workingSets[2].actualRir="1";
+    const mixed=[...past,now,entry(a,0,today,60,5),entry(a,0,I.plus(today,2),60,7)];
+    const cmp=()=>review(now,mixed).items[0].comparison;
+    assert.match(cmp(),/\+3 reps a 60 kg, con menos margen en S3/);
+    assert.match(cmp(),/8 \/ 8 \/ 8 reps habituales/);
+    assert.equal(cmp(),review(now,past).items[0].comparison);
+    now.exercises[0].workingSets.forEach(t=>t.weight="62.5");
+    assert.match(cmp(),/60 kg → 62,5 kg.*distinto peso/);
+    now.exercises[0].workingSets[0].weight="60";
+    assert.match(cmp(),/variable/);
+  });
+  check("Entrenador: distingue dos fallos en S3 y dos descensos sin ganar margen",()=>{
+    const [old,prev,now]=series([10,9,8]);
+    const headline=()=>review(now,[old,prev]).headline;
+    assert.match(headline(),/30 → 27 → 24/);
+    const t=now.exercises[0].workingSets[2];
+    t.actualRir="3";
+    assert.doesNotMatch(headline(),/descensos/);
+    t.actualRir="0";
+    assert.match(headline(),/S3 · RIR 0/);
+    prev.exercises[0].workingSets[2].actualRir="1";
+    assert.match(headline(),/S3 · Dos días.*RIR 1 → 0/);
+    t.variant="Otra";
+    assert.doesNotMatch(headline(),/Dos días/);
+  });
+  check("Entrenador: no mezcla prescripción, días distantes, variantes ni vínculos dudosos",()=>{
+    const prior=entry(a,2,"2026-04-02",25,9,"Mancuernas");
+    for (const [day,i,v] of [[a,2,"Barra"],[c,1,"Mancuernas"],[a,2,"Máquina"],[a,2,"Máquina 10"]]) {
+      const current=entry(day,i,today,25,10,v);
+      assert.doesNotMatch(review(current,[prior]).items[0].comparison,/Frente/);
+    }
+    const current=entry(a,2,today,25,10,"Mancuernas");
+    assert.match(review(current,[prior]).items[0].comparison,/\+2 reps/);
+    const old=entry(a,2,"2026-01-02",25,9,"Mancuernas");
+    assert.doesNotMatch(review(current,[old]).items[0].comparison,/Frente/);
+    prior.exercises[2].workingSets[1].linked=true;
+    assert.doesNotMatch(review(current,[prior]).items[0].comparison,/Frente/);
+    current.exercises[2].workingSets[0].variant="<img src=x>";
+    assert.doesNotMatch(D.body(review(current)),/<img/);
+  });
   check("Señales: caída aislada, repetida, pausa, avance de kilos, reps o RIR y estabilidad al techo",()=>{
     assert.equal(trend(series([10,9])),"dip");
     assert.equal(trend(series([10,9,8])),"decline");

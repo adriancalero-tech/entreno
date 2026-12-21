@@ -25,6 +25,7 @@ Desde Entreno 6.3 la misma web puede añadirse a la pantalla de inicio en modo i
 - `styles.css`: diseño móvil, modo oscuro, safe areas y estados visuales.
 - `app.js`: programa de entrenamiento, estado, persistencia, temporizador, progresión y renderizado.
 - `insights.js`: fechas civiles de Madrid, relación plan/registro, métricas y reglas deterministas de progresión.
+- `debrief.js`: análisis en directo y retrospectivo de series realizadas, sin guardar una segunda copia.
 - `views.js`: agenda, evolución, recuperación y aceptación explícita de sugerencias. Las gráficas son SVG nativos; no se carga nada de una CDN.
 
 ## Rutina
@@ -67,6 +68,14 @@ La ficha diaria opcional registra energía, fatiga, agujetas, molestia muscular/
 - Volumen muscular = series por grupo **principal**, no tonelaje global: presses de pecho/aperturas/fondos → pectorales; tirones/remos → espalda; presses de hombro/laterales/reverse → hombros; curls y extensiones de brazos → bíceps y tríceps; sentadillas, prensa y extensiones → cuádriceps; peso muerto y curl femoral → cadena posterior. Gemelos, abdominales y aductores se separan; sin identificación suficiente, «sin clasificar». El mapa de solapamiento de recuperación sí incluye músculos secundarios.
 - Por ejercicio **y variante exacta**: carga máxima, mejores repeticiones a la carga de referencia (la más alta de la última exposición del periodo), detalle de series, y volumen registrado = kg anotados × reps. En unilaterales con ambos lados registrados se suman las reps para volumen y se usa el lado de menos reps para rendimiento. No se duplican por defecto los kg de mancuernas. Una sesión parcial puede tener menos volumen sin que haya caído la fuerza.
 - La mejor serie se ordena por carga y después por reps. Los récords históricos se separan del mejor resultado del periodo. La 1RM **estimada** usa Epley, kg × (1 + reps / 30), solo en los básicos bilaterales con barra libre identificada, 2–10 reps y RIR anotado 0–2. No es una medición ni una carga prescrita. No se interpolan puntos ni se inventan pesos, RIR o repeticiones ausentes.
+
+## Entreno 7.6 · análisis de cada sesión
+
+Tras la primera efectiva aparece **Entrenador en directo**. Al cerrar, **Último entreno** muestra una prioridad en Inicio. En Historial, **Analizar esta sesión** reconstruye el balance con los datos guardados; al corregir una sesión se recalcula. Funciona sin conexión. No modifica la rutina, los objetivos de carga, los descansos ni el formato de datos.
+
+El informe separa repeticiones y margen de esfuerzo (RIR) y muestra cuántas series evaluables encajan en cada objetivo. Los RIR opcionales o ausentes no se puntúan como fallos. Las aproximaciones se cuentan aparte. No se incluyen pendientes ni ejercicios omitidos. En búlgaras se comprueba el rango en ambas piernas y se compara la de menos repeticiones. Un intervalo corto entre pulsaciones no mide el descanso real.
+
+Para comparar usa ejercicios completos con equipo identificado, prescripción idéntica, RIR y carga uniforme de días anteriores al inicio. Excluye vínculos manuales y datos futuros. Si cambia el peso, muestra la diferencia de carga sin comparar totales de reps. A igual peso distingue el cambio de margen por serie, dos dificultades en la misma serie y dos descensos consecutivos sin ganar margen. Con tres a seis referencias recientes añade las repeticiones habituales por posición. La recuperación registrada el día del cierre (hoy si está en curso) tiene prioridad. No interpreta técnica, causas médicas ni esfuerzo que no se haya registrado.
 
 ## Entreno 7.3–7.5 · recuperación, informes y equipo
 

@@ -69,11 +69,11 @@ const context = vm.createContext({
   }
 });
 
-let source = ["insights.js","journal.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+let source = ["insights.js","journal.js","debrief.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 source = source.replace(/\nrender\(\);\s*$/, "");
 source += `
 globalThis.api = {
-  Journal,Equipment,priorWeight,
+  Journal,Debrief,Equipment,priorWeight,
   referenceHistory,uncertainReferences,linkOptions,groupLinks,recentEquipment,weeklyReport,weeklyWeights,plates,changeArchive,checkedSettings,resetCurrent,archivePanel,
   workoutProgram: legacyProgram, currentProgram: workoutProgram, Insights, defaults, storage, normalizeSession, createSession, progression,
   completedSetCount, totalSetCount, programWarmups, renderHistoryExercise, renderExercise, suggestedWarmupWeight,
@@ -805,6 +805,9 @@ for (const [i, file] of process.argv.slice(2).entries()) {
     if (original.schemaVersion >= 3) assert.deepEqual(plain(roundtrip.history),original.history);
     for (const [j, session] of original.history.entries()) {
       const actual = roundtrip.history[j];
+      const report=api.Debrief.evaluate(actual,roundtrip.history,roundtrip.wellness);
+      assert.equal(report.done,api.completedSetCount(actual));
+      assert.match(api.Debrief.body(report),/Reps en rango/);
       for (const key of ["id","dayId","dayName","startedAt","finishedAt"]) assert.equal(actual[key],session[key]);
       assert.equal(actual.exercises.length,session.exercises.length);
       for (const [k, ex] of session.exercises.entries()) {
@@ -819,6 +822,7 @@ for (const [i, file] of process.argv.slice(2).entries()) {
       }
     }
     assert.equal(roundtrip.activeSession?.id,original.activeSession?.id);
+    assert.deepEqual(plain(roundtrip),plain(imported));
   });
 }
 api.stopTimer(false);

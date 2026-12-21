@@ -560,6 +560,7 @@ function renderHome() {
     <h2>${active ? (active.pausedAt ? "En pausa · " : "En curso · ") + escapeHtml(active.dayName) : "Siguiente en la secuencia · " + next.letter + " — " + next.name + (next.optional ? " (opcional)" : "")}</h2>
     <p class="muted">${last?"Última sesión: "+escapeHtml(last.dayName)+". ":""}A → B → C · D opcional</p>
     ${active ? "" : planningPanel(next)}${nextAction}</section>
+    ${active?"":Debrief.panel(last,"home")}
     <h2>${active?"Consultar entrenamientos":"Elige qué entrenar hoy"}</h2>
     <p class="small muted">${active?"Reanuda o cierra la sesión actual antes de empezar otra.":"Puedes cambiar el orden. Solo se guardará el entrenamiento que finalices."}</p>
     <section class="day-grid" aria-label="Plantillas de entrenamiento">${workoutProgram.days.map(day => `
@@ -604,6 +605,7 @@ function renderSession() {
   const pending=entryTarget(s);
   main.innerHTML = `<section class="session-summary"><div class="stat"><strong>${done}/${total}</strong><span>EFECTIVAS</span></div><div class="stat"><strong>${completedExercises}/${s.exercises.length}</strong><span>EJERCICIOS${skippedExercises ? ` · ${skippedExercises} omit.` : ""}</span></div><div class="stat"><strong>${sessionDuration(s)}</strong><span>TIEMPO</span></div></section>
     ${pending?'<button class="button full session-jump" data-action="jump-set">IR A LA SERIE PENDIENTE</button>':""}
+    ${Debrief.panel(s,"live")}
     <section class="exercise-list">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
     ${sessionTools(s)}${wellnessForm()}
     <section class="panel session-finish"><h2>Cierre de sesión</h2>
@@ -755,6 +757,7 @@ function renderHistorySession(session) {
   const editing=editingHistoryId===session.id&&historyDraft;
   const shown=editing?historyDraft:session;
   return `<details class="panel history-item" data-session="${escapeHtml(session.id)}" ${editing?"open":""}><summary><div class="row"><div><h3>${escapeHtml(shown.dayName)}</h3><span class="muted small">${formatDate(shown.finishedAt || shown.startedAt)}</span></div><span class="badge">${dayById(shown.dayId) || shown.result ? ((shown.result || sessionResult(shown)) === "complete" ? "COMPLETA · " : "PARCIAL · ") : ""}${sessionDuration(shown)}</span></div></summary>
+    ${editing?"":Debrief.panel(session,"history")}
     ${shown.exercises.map((exercise,exerciseIndex)=>renderHistoryExercise(exercise,exerciseIndex,Boolean(editing))).join("")}
     <div class="history-actions">${editing?`<button class="button secondary" data-action="cancel-history-edit">CANCELAR EDICIÓN</button><button class="button" data-action="save-history-edit" data-session="${escapeHtml(session.id)}">GUARDAR CAMBIOS</button>`:`<button class="button secondary" data-action="edit-history" data-session="${escapeHtml(session.id)}">EDITAR</button><button class="button danger-outline" data-action="delete-history" data-session="${escapeHtml(session.id)}">ELIMINAR SESIÓN</button>`}</div></details>`;
 }
