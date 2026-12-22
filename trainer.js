@@ -263,7 +263,7 @@ const Trainer=(()=>{
   const prompts=["¿Qué toca hoy?","¿Me conviene hacer D?","¿Cómo voy de RIR?","¿Qué peso uso?","Mi última sesión","¿He ganado fuerza?"];
   function panel() {
     return `<details class="panel guidance" data-trainer><summary>Mi entrenador · preguntar</summary>
-      <p class="small muted">Entiende preguntas sobre tu 3+1 con ejemplos en español. Usa datos locales, sin conexión. La conversación se borra al salir de esta vista.</p>
+      <p class="small muted">Entiende preguntas sobre tu 3+1 con ejemplos en español. Usa datos locales, sin conexión. La conversación es temporal. Escribe «Recuerda que…» para guardar una preferencia tras confirmarla.</p>
       <div class="ask-list">${prompts.map(q=>`<button type="button" data-ask>${q}</button>`).join("")}</div>
       <div class="dialogue" role="log" aria-label="Consultas"></div>
       <form data-question autocomplete="off"><label>Pregunta sobre tus registros
@@ -272,6 +272,11 @@ const Trainer=(()=>{
   }
   const memory=new WeakMap();
   function ask(box,question) {
+    if (storage.readError) return;
+    const active=state.activeSession;
+    const current=active && !active.pausedAt?active.exercises[active.currentExercise]:null;
+    const preference=Personal.parse(question,memory.get(box),current);
+    if (preference) return Personal.confirm(preference);
     const log=box.querySelector(".dialogue"), input=box.querySelector("input");
     const result=answer(question,memory.get(box));
     memory.set(box,result);
@@ -294,5 +299,5 @@ const Trainer=(()=>{
       memory.delete(box);box.querySelector(".dialogue").replaceChildren();box.querySelector("input").value="";
     }
   });
-  return {answer,classify,panel};
+  return {answer,classify,panel,identify,normalize};
 })();

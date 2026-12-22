@@ -145,6 +145,112 @@ export function verifyInsights(api,check,saved) {
     assert.match(F.context(ex,now81).warning,/abierta/);
     seed81();
   });
+  const P=api.Personal, C=api.Companion, B=api.Roadmap;
+  check("8.7 · preferencias locales confirmables, sin ambigüedad y limitadas a su equipo",()=>{
+    const ex={id:"3p1-plano",variant:"Mancuernas"};
+    assert.equal(P.parse("Las mancuernas suben de 2 en 2 kg",{},ex).step,2);
+    assert.ok(P.parse("Las mancuernas suben de 2 en 3 kg",{},ex).error);
+    assert.ok(P.parse("Esta máquina me resulta más difícil").error);
+    assert.equal(P.parse("Prefiero progresar más despacio en sentadilla").id,"3p1-sentadilla");
+    assert.ok(P.parse("Prefiero progresar despacio en sentadilla y peso muerto").error);
+    assert.equal(P.parse("Recuerda que hay dolor de hombro"),undefined);
+    assert.equal(P.parse("¿Qué peso uso?"),undefined);
+    assert.equal(P.parse("Prefiero entrenar con mancuernas, ¿qué peso uso?"),undefined);
+    assert.equal(P.parse("Cómo subir más despacio en sentadilla"),undefined);
+    assert.equal(P.parse("Recuerda que tengo tensión alta"),undefined);
+    assert.equal(P.parse("Normalmente entreno después de trabajar").kind,"note");
+    const data=seed81(series([8,8,8]));
+    data.settings.coachMemory=[P.parse("Recuerda que entreno <después> de trabajar"),P.parse("Esta máquina me resulta más difícil",{}, {id:ex.id,variant:"Máquina 10"})];
+    data.settings.localVoice=true;
+    const saved=api.storage.import(api.storage.export(data));
+    assert.deepEqual(plain(saved.settings.coachMemory),plain(data.settings.coachMemory));
+    assert.equal(saved.settings.localVoice,true);
+    assert.match(P.memory(),/&lt;después&gt;/);
+    assert.equal(P.reminder(ex),"");
+    assert.match(P.reminder({id:ex.id,variant:"Máquina 10"}),/difícil/);
+    assert.throws(()=>P.validate([{}]),/Preferencias/);
+    assert.throws(()=>P.validate([],"true"),/Preferencias/);
+  });
+  check("8.7 · preferencia prudente sin aumentos extra ni cambios de peso registrado",()=>{
+    const h=series([10,10]), data=seed81(h), ex=api.createSession(a).exercises[0];ex.variant="Barra";
+    assert.equal(api.progression(ex,now81,false).kind,"raise");
+    data.settings.coachMemory=[P.parse("Prefiero progresar más despacio en press inclinado")];
+    const raw=JSON.stringify(data), plan=api.progression(ex,now81,false);
+    assert.equal(plan.kind,"hold");assert.equal(plan.targets[0].weight,60);
+    assert.equal(JSON.stringify(data),raw);
+    data.history=series([10,10,10]);
+    assert.equal(api.progression(ex,now81,false).kind,"raise");
+    data.wellness=[{date:today,pain:"Articular"}];
+    assert.equal(api.progression(ex,now81,false).targets,undefined);
+  });
+  check("8.7 · calibración: compara propuestas reales, exige evidencia y descarta otras cargas",()=>{
+    const h=series([8,8,8,8,8]), data=seed81(h), ex=h[0].exercises[0];
+    for (const s of h) s.exercises[0].workingSets[0].coachGoal={...goal};
+    const samples=learn.evidence(ex,h,today);
+    assert.equal(P.calibration(samples).attempts.length,5);
+    assert.equal(P.calibration(samples).caution,true);
+    assert.equal(P.calibration(samples.slice(0,3)).caution,false);
+    const plan={kind:"reps",targets:ex.workingSets.map(()=>({weight:60,reps:9}))};
+    const fresh=api.createSession(a).exercises[0];fresh.variant="Barra";
+    assert.equal(P.moderate(fresh,plan,samples).targets[0].reps,8);
+    h.at(-1).exercises[0].workingSets[0].coachGoal.weight=70;
+    assert.equal(P.calibration(samples).caution,false);
+    data.wellness=h.map((s,i)=>({date:I.sessionDate(s),energy:i<2?"Baja":"Alta"}));
+    assert.match(P.profile(samples,data.wellness).join(" "),/Energía baja/);
+    assert.doesNotMatch(P.profile(samples,data.wellness.slice(1)).join(" "),/Energía baja/);
+  });
+  check("8.8 · caída personalizada por posición sin confundir equipo, RIR y ejecución",()=>{
+    const h=series([10,10,10,10]), data=seed81(h), session=entry(a,0,today,60,10);
+    session.finishedAt=null;data.activeSession=session;
+    const ex=session.exercises[0], [first,second,third]=ex.workingSets;
+    first.completedAt=today+"T09:10:00Z";second.completedAt=today+"T09:13:00Z";
+    second.reps="7";Object.assign(third,{completed:false,completedAt:null,reps:"",actualRir:"",weight:""});
+    const samples=learn.evidence(ex,h,today), raw=JSON.stringify(data);
+    assert.equal(C.loss(ex,samples,now81).drop,3);
+    assert.equal(C.assess(ex,session,now81).extend,true);
+    const plan=api.progression(ex,now81,true);
+    assert.equal(plan.extraDrop,true);assert.equal(plan.targets[2].reps,third.minReps);
+    assert.equal(JSON.stringify(data),raw);
+    second.variant="Máquina 10";assert.equal(C.loss(ex,samples,now81),null);
+    second.variant="Barra";second.actualRir="";assert.equal(C.loss(ex,samples,now81),null);
+    second.actualRir="1";second.formFlags=["Molestia"];
+    assert.equal(C.assess(ex,session,now81).extend,false);
+    assert.equal(api.progression(ex,now81,true).targets,undefined);
+    assert.equal(C.loss(ex,samples,now81),null);
+    seed81();
+  });
+  check("8.9 · bloque móvil: D y parciales no sustituyen A/B/C; fatiga prioritaria",()=>{
+    const data=seed81([fullDay(a,2),fullDay(b,4),fullDay(c,6),fullDay(d,8),entry(a,0,I.plus(today,-9))]);
+    assert.deepEqual(plain(B.block(now81).count),[1,1,1]);
+    assert.equal(B.block(now81).phase,"Adaptación");
+    data.history.push(fullDay(a,12),fullDay(b,14),fullDay(c,16));
+    // fullDay usa 10 reps incluso en ejercicios cuyo mínimo es 12.
+    assert.equal(B.block(now81).phase,"Consolidación");
+    for (const s of data.history) for (const e of s.exercises) for (const t of I.done(e))
+      {t.reps=String(t.maxReps);if ("repsRight" in t)t.repsRight=t.reps;}
+    const raw=JSON.stringify(data);
+    assert.deepEqual(plain(B.block(now81).count),[2,2,2]);
+    assert.equal(B.block(now81).phase,"Acumulación");
+    assert.equal(JSON.stringify(data),raw);
+    data.wellness=[{date:today,pain:"Articular"}];
+    assert.equal(B.block(now81).phase,"Recuperación");
+    seed81();
+  });
+  check("8.9 · progreso, estancamiento, margen y horizonte solo con ritmo sostenido",()=>{
+    const h=series([6,7,7,8,9]), data=seed81(h), ex=h[0].exercises[0];
+    const samples=()=>learn.evidence(ex,data.history,today);
+    assert.match(B.status(ex,samples()),/Progreso/);
+    assert.match(B.pace(samples(),30),/sesiones/);
+    assert.equal(B.pace(samples().slice(1),30),"");
+    data.history=series([8,8,8,8,8]);
+    assert.match(B.status(ex,samples()),/estancamiento/);
+    assert.equal(B.pace(samples(),30),"");
+    data.history.at(-1).exercises[0].workingSets[0].actualRir="3";
+    assert.match(B.status(ex,samples()),/Más RIR/);
+    data.history.at(-1).exercises[0].workingSets.forEach(t=>t.weight="65");
+    assert.match(B.status(ex,samples()),/Cambio de carga/);
+    seed81();
+  });
   check("8.2 · confianza y previsión por carga, equipo, series y RIR, sin cambios de datos",()=>{
     const history=series([8,8,9,9]);
     const data=seed81(history), ex=api.createSession(a).exercises[0];ex.variant="Barra";

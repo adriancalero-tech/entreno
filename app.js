@@ -406,7 +406,9 @@ function progression(ex,now=Date.now(),inSession=state.activeSession?.exercises.
   const model=Insights.coach(ex,history,state.settings,wellness,today,recent);
   const plan=inSession ? Insights.liveCoach(ex,model,state.settings,wellness,now,sessionBelowUsual(state.activeSession,now)) : model.plan;
   const adapted=Mentor.adapt(ex,plan,history,today,inSession?state.activeSession:null);
-  return Equipment.available(ex,Adaptive.adapt(ex,adapted,model.samples,inSession,now));
+  const baseline=Adaptive.adapt(ex,adapted,model.samples,inSession,now);
+  const cautious=Personal.moderate(ex,baseline,model.samples);
+  return Equipment.available(ex,inSession?Companion.adapt(ex,cautious,model.samples,now):cautious);
 }
 
 function expectedWorkingWeight(exercise) {
@@ -435,6 +437,7 @@ function setHeader(title, kicker, back = false) {
 }
 
 function render() {
+  if(route!=="session") Companion.stop();
   if (storage.readError) return renderRecovery();
   if (route === "home") renderHome();
   else if (route === "day") renderDay();
@@ -563,6 +566,8 @@ function renderHome() {
     ${active ? "" : planningPanel(next)}${nextAction}</section>
     ${active?"":Interview.closing(last,true)}
     ${Trainer.panel()}${Direction.panel()}
+    ${Personal.reminder()}
+    <details class="panel guidance" data-block><summary>Mi bloque de entrenamiento</summary><div data-stage></div></details>
     ${active?"":Forecast.planning(next)}
     ${active?"":Debrief.panel(last,"home")}
     ${Readiness.panel(active?activeDay():next)}${Review.panel()}${wellnessForm()}
@@ -612,6 +617,7 @@ function renderSession() {
   main.innerHTML = `<section class="session-summary"><div class="stat"><strong>${done}/${total}</strong><span>EFECTIVAS</span></div><div class="stat"><strong>${completedExercises}/${s.exercises.length}</strong><span>EJERCICIOS${skippedExercises ? ` · ${skippedExercises} omit.` : ""}</span></div><div class="stat"><strong>${sessionDuration(s)}</strong><span>TIEMPO</span></div></section>
     ${pending?'<button class="button full session-jump" data-action="jump-set">IR A LA SERIE PENDIENTE</button>':""}
     ${Trainer.panel()}${Debrief.panel(s,"live")}
+    ${state.settings.localVoice?'<button class="button secondary full" data-action="voice-next">Escuchar siguiente serie</button>':""}
     <button class="button secondary full guided-switch" data-action="guided" aria-pressed="${!!s.guided}">${s.guided?"Ver todas las series":"Guía de serie · vista rápida"}</button>
     <section class="exercise-list${s.guided?" guided":""}">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
     ${sessionTools(s)}${wellnessForm()}
@@ -797,6 +803,7 @@ function renderSettings() {
     ${state.settings.sound ? `<button class="button secondary full" data-action="test-sound">PROBAR SONIDO</button>` : ""}
     <label class="toggle"><span><strong>Vibración</strong><small class="muted"> Si el dispositivo lo permite</small></span><input type="checkbox" data-setting="vibration" ${state.settings.vibration ? "checked" : ""}></label>
     <label class="toggle"><span><strong>Pantalla encendida</strong><small class="muted"> Durante la sesión activa, si el navegador lo permite</small></span><input type="checkbox" data-setting="keepAwake" ${state.settings.keepAwake !== false ? "checked" : ""}></label></section>
+    ${Companion.settings()}${Personal.memory()}
     <section class="panel"><h2>Doble progresión</h2><div class="set-inputs"><label class="input-suffix">Incremento tren superior<input type="number" inputmode="decimal" min="0.1" step="0.5" data-setting="upperIncrement" value="${state.settings.upperIncrement}"><span>kg</span></label><label class="input-suffix">Incremento tren inferior<input type="number" inputmode="decimal" min="0.1" step="0.5" data-setting="lowerIncrement" value="${state.settings.lowerIncrement}"><span>kg</span></label></div></section>
     <section class="panel settings-actions"><h2>Tus datos</h2>${storageStatus()}${backupStatus()}<h3>Copias previas a importación o borrado</h3>${backupButtons()}<button class="button secondary" data-action="export">EXPORTAR DATOS</button><button class="button secondary" data-action="import">IMPORTAR DATOS</button><button class="button danger" data-action="clear-data">BORRAR DATOS ACTUALES</button><p class="small muted">Los datos nunca salen de este navegador salvo cuando tú exportas una copia.</p></section>`;
 }
@@ -911,6 +918,8 @@ function selectWarmupVariant(exIndex,variantId){
 }
 
 function startTimer(seconds, exerciseIndex, kind = "between-sets", nextExerciseIndex = null, warmupIndex = null, nextSetLabel = "") {
+  Companion.stop();
+  delete state.activeSession.timer.extraChoice;
   const timer = state.activeSession.timer;
   timer.status = "running"; timer.kind = kind; timer.durationMs = seconds * 1000; timer.remainingMs = timer.durationMs; timer.endTimestamp = Date.now() + timer.remainingMs; timer.exerciseIndex = exerciseIndex; timer.exerciseName = state.activeSession.exercises[exerciseIndex]?.name || ""; timer.warmupIndex=kind==="warmup"?warmupIndex:null;timer.nextSetLabel=kind==="warmup"?nextSetLabel:"";timer.nextExerciseIndex = kind === "between-exercises" ? nextExerciseIndex : null; timer.nextExerciseName = state.activeSession.exercises[timer.nextExerciseIndex]?.name || ""; persist();
 }
@@ -922,7 +931,7 @@ function adjustTimer(deltaMs) {
 function pauseTimer() { const t=state.activeSession?.timer; if (!t||t.status!=="running") return; t.remainingMs=timerRemaining(t);t.endTimestamp=null;t.status="paused";persist();renderTimer(); }
 function resumeTimer() { const t=state.activeSession?.timer; if (!t||t.status!=="paused") return;if(state.settings.sound)void armTimerAudio();t.status="running";t.endTimestamp=Date.now()+t.remainingMs;persist();renderTimer(); }
 function resetTimer() { const t=state.activeSession?.timer;if(!t||t.status==="idle")return;t.remainingMs=t.durationMs;t.status="running";t.endTimestamp=Date.now()+t.durationMs;persist();renderTimer(); }
-function stopTimer(persistChange=false) { clearInterval(timerInterval);timerInterval=null;releaseTimerAudio();const t=state.activeSession?.timer;if(t){t.status="idle";t.kind=null;t.remainingMs=0;t.endTimestamp=null;t.exerciseIndex=null;t.exerciseName="";t.warmupIndex=null;t.nextSetLabel="";t.nextExerciseIndex=null;t.nextExerciseName="";if(persistChange)persist();}timerDock.classList.add("hidden"); }
+function stopTimer(persistChange=false) { Companion.clearOffer();Companion.stop();clearInterval(timerInterval);timerInterval=null;releaseTimerAudio();const t=state.activeSession?.timer;if(t){t.status="idle";t.kind=null;t.remainingMs=0;t.endTimestamp=null;t.exerciseIndex=null;t.exerciseName="";t.warmupIndex=null;t.nextSetLabel="";t.nextExerciseIndex=null;t.nextExerciseName="";if(persistChange)persist();}timerDock.classList.add("hidden"); }
 function stopTimerUiOnly() { clearInterval(timerInterval); timerInterval=null; }
 function renderTimer() {
   clearInterval(timerInterval); timerInterval=null; const t=state.activeSession?.timer;
@@ -947,7 +956,7 @@ function tickTimer() {
   const next=t.kind==="between-exercises"?`<p class="timer-next"><span>SIGUIENTE</span>${escapeHtml(t.nextExerciseName||"Sin ejercicios pendientes")}</p>`:t.kind==="warmup"?`<p class="timer-next"><span>SIGUIENTE</span>${escapeHtml(t.nextSetLabel||"Serie efectiva 1")}</p>`:"";
   timerDock.classList.toggle("finished",finished);
   timerDock.innerHTML=`<div class="timer-main"><div><span class="eyebrow">${kind}</span><div class="timer-time">${formatTime(seconds)}</div>${t.status==="paused"?`<span class="badge">EN PAUSA</span>`:""}${finished?`<span class="badge accent">TERMINADO</span>`:""}</div><button class="button" data-action="${t.status==="paused" ? "timer-resume" : "timer-pause"}" ${finished ? "disabled" : ""}>${t.status==="paused" ? "REANUDAR" : "PAUSAR"}</button></div>${exercise}${next}<div class="timer-controls"><button data-action="timer-minus">−30 s</button><button data-action="timer-plus">+30 s</button><button data-action="timer-reset">REINICIAR</button><button data-action="timer-skip">OMITIR</button></div>`;
-  if(finished&&t.status==="running"){t.status="finished";t.remainingMs=0;t.endTimestamp=null;clearInterval(timerInterval);timerInterval=null;if(persist())signalTimerEnd();}
+  if(finished&&t.status==="running"){Companion.clearOffer();t.status="finished";t.remainingMs=0;t.endTimestamp=null;clearInterval(timerInterval);timerInterval=null;if(persist()){signalTimerEnd();Companion.announce();}}
 }
 function signalTimerEnd(){if(state.settings.vibration&&navigator.vibrate)navigator.vibrate([180,80,180]);if(state.settings.sound)void playTimerAlert(true);else releaseTimerAudio();}
 
@@ -1215,6 +1224,10 @@ document.addEventListener("click", event => {
   const button=event.target.closest("button");if(!button)return;const {action}=button.dataset;
   if(button.dataset.route){route=button.dataset.route;selectedDayId=null;render();return;}
   if(!storage.readError && button.dataset.pulse) return Interview.respond(button);
+  if(!storage.readError && button.hasAttribute("data-remove-memory")) return Personal.forget(Number(button.dataset.removeMemory));
+  if(!storage.readError && button.dataset.extra) return Companion.extend(button);
+  if(!storage.readError && action==="voice-test") return Companion.test();
+  if(!storage.readError && action==="voice-next") return Companion.announce(true);
   if(!storage.readError && button.dataset.try) return Forecast.simulate(button);
   if(!storage.readError && trackingAction(button))return;
   if(!storage.readError && action==="form-mark") return Mentor.mark(button);
@@ -1265,6 +1278,7 @@ document.addEventListener("click", event => {
 });
 
 document.addEventListener("change", event => {
+  if(!storage.readError && event.target.matches("[data-voice]")) return Companion.toggle(event.target);
   if(!storage.readError && event.target.matches("[data-hardest]")) return Interview.respond(event.target);
   if(!storage.readError && event.target.matches("[data-short-plan],[data-focus]")) return Forecast.refreshBudget();
   if(!storage.readError && trackingChange(event.target))return;
