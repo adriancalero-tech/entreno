@@ -9,19 +9,19 @@ const entry = process.env.PLAYWRIGHT_ENTRY;
 const { chromium } = await import(entry ? pathToFileURL(entry).href : "playwright-core");
 const files = new Map([["/", ["index.html","text/html"]], ["/app.js", ["app.js","text/javascript"]], ["/styles.css", ["styles.css","text/css"]]]);
 files.set("/index.html",files.get("/"));
-for (const file of ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","direction.js","trainer.js","adaptive.js","review.js","equipment.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
+for (const file of ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","direction.js","trainer.js","adaptive.js","review.js","interview.js","forecast.js","equipment.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
 files.set("/manifest.webmanifest",["manifest.webmanifest","application/manifest+json"]);
 for (const icon of ["icon-192","icon-512","maskable-192","maskable-512","apple-touch-icon"]) files.set(`/icons/${icon}.png`,[`icons/${icon}.png`,"image/png"]);
-let revision="8.4", previousRelease=false;
+let revision="8.6", previousRelease=false;
 const server = createServer(async (req, res) => {
   if(req.url==="/probe"){res.writeHead(200,{"Content-Type":"text/html"});res.end("probe");return;}
   const file = req.url.startsWith("/entreno/") && files.get(req.url.split("?")[0].slice(8));
   if (!file) { res.writeHead(req.url === "/favicon.ico" ? 204 : 404); res.end(); return; }
   try {
     let bytes = previousRelease && !["manifest.webmanifest"].includes(file[0]) && !file[0].startsWith("icons/")
-      ?execFileSync("git",["show","d8e91ac:"+file[0]],{maxBuffer:2_000_000})
+      ?execFileSync("git",["show","5876435:"+file[0]],{maxBuffer:2_000_000})
       :await readFile(new URL(file[0], import.meta.url));
-    if(revision!=="8.4" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("8.4",revision);
+    if(revision!=="8.6" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("8.6",revision);
     res.writeHead(200, {"Content-Type":file[1]+"; charset=utf-8"}); res.end(bytes);
   } catch { res.writeHead(500); res.end(); }
 });
@@ -362,7 +362,7 @@ async function flexibleScenario(browser,width,height){
     await fit();
     if(width===390)await albumAndUpdate(page,context,press);
     assert.deepEqual(errors,[]);
-  } finally {revision="8.4";await context.close();}
+  } finally {revision="8.6";await context.close();}
 }
 
 async function albumAndUpdate(page,context,press) {
@@ -405,28 +405,28 @@ async function albumAndUpdate(page,context,press) {
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history),legacy.history);
   await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),old);
   await page.reload();
-  revision="8.5";
+  revision="8.7";
   await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
   await page.evaluate(async()=>{
     const r=await navigator.serviceWorker.ready;
     for(let i=0;i<100 && !r.waiting;i++) await new Promise(resolve=>setTimeout(resolve,100));
     if(!r.waiting)throw Error("La actualización no quedó en espera");
   });
-  assert.match(await page.locator("script").first().getAttribute("src"),/8.4/);
+  assert.match(await page.locator("script").first().getAttribute("src"),/8.6/);
   await page.close();
   const waitPage=await context.newPage();
   await waitPage.goto(new URL("/probe",origin).href);
   await waitPage.evaluate(async()=>{
     const reg=await navigator.serviceWorker.getRegistration("/entreno/");
     for(let i=0;i<100;i++) {
-      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-8.4")) && await caches.has("entreno-3p1-static-8.5"))return;
+      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-8.6")) && await caches.has("entreno-3p1-static-8.7"))return;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     throw Error("No hubo relevo de caché: "+await caches.keys());
   });
   const response=await waitPage.goto(origin);
   assert.ok(response.fromServiceWorker());
-  assert.match(await waitPage.locator("script").first().getAttribute("src"),/8.5/);
+  assert.match(await waitPage.locator("script").first().getAttribute("src"),/8.7/);
   assert.equal(await waitPage.evaluate(()=>localStorage.getItem("entreno.data")),old);
 }
 
@@ -517,7 +517,7 @@ async function pwaScenario(browser,width,height) {
     await page.waitForFunction(()=>navigator.serviceWorker.controller);
     const assets=await page.evaluate(async()=>{
       const manifest=await (await fetch("./manifest.webmanifest")).json();
-      const cache=await caches.open("entreno-3p1-static-8.4");
+      const cache=await caches.open("entreno-3p1-static-8.6");
       return {display:manifest.display,scope:manifest.scope,cached:await Promise.all(["manifest.webmanifest",...manifest.icons.map(i=>i.src),"icons/apple-touch-icon.png"].map(async f=>!!await cache.match(new URL(f,location.href))))};
     });
     assert.equal(assets.display,"standalone");assert.equal(assets.scope,"./");assert.ok(assets.cached.every(Boolean));
@@ -722,6 +722,22 @@ async function journalScenario(browser,width,height) {
       const raw=JSON.stringify(data);localStorage.setItem("entreno.data",raw);return JSON.parse(raw);
     });
     await page.reload();await context.setOffline(true);
+    await click(page.locator("[data-what-if] summary"));
+    await page.locator("[data-short-plan]").selectOption("3p1-b");
+    assert.match(await page.locator("[data-short-result]").innerText(),/B · 40 min/);
+    await press("Evolución");
+    await page.locator("[data-feature=exercise]").selectOption("3p1-plano");
+    await click(page.locator("[data-simulator] summary"));
+    const sim=page.locator("[data-forecast]").first();
+    assert.match(await sim.locator("[data-estimate]").innerText(),/5 días.*5\/5/);
+    await view("[data-estimate]","simulador");
+    await click(sim.locator("[data-try=extra]"));
+    assert.match(await sim.locator("[data-estimate]").innerText(),/Sin estimación a 27,5/);
+    await sim.locator("[data-sim-kg]").fill("25");
+    await click(sim.locator("[data-try=custom]"));
+    assert.match(await sim.locator("[data-estimate]").innerText(),/S1: ≈10/);
+    assert.deepEqual(await read(),seed);
+    await press("Entreno");
     const trainer=page.locator("[data-trainer]");
     await click(trainer.locator("summary"));
     const input=trainer.locator("input"), log=trainer.locator(".dialogue");
@@ -756,6 +772,7 @@ async function journalScenario(browser,width,height) {
     await click(page.locator(".report > summary"));
     const report=page.locator("[data-report-body]");
     await report.getByText("Tus avances").waitFor();
+    assert.match(await report.innerText(),/Prioridades para la próxima semana/);
     assert.match(await report.innerText(),/Descenso repetido/);
     assert.match(await report.innerText(),/Más repeticiones/);
     await page.locator("[data-report]").selectOption("month-prev");
@@ -787,6 +804,12 @@ async function journalScenario(browser,width,height) {
     await click(page.locator("[data-direction] > summary"));
     await page.locator("[data-focus=goal]").selectOption("strength");
     await page.locator("[data-focus=group]").selectOption("hombros");
+    await click(page.locator("[data-what-if] summary"));
+    await page.locator("[data-short-plan]").selectOption("3p1-a");
+    assert.match(await page.locator("[data-short-result]").innerText(),/Elevaciones laterales.*Si queda/);
+    await page.locator("[data-focus=group]").selectOption("tríceps");
+    assert.match(await page.locator("[data-short-result]").innerText(),/Extensión de tríceps.*Si queda/);
+    await page.locator("[data-focus=group]").selectOption("hombros");
     await page.reload();
     assert.deepEqual((await read()).settings.coachFocus,{goal:"strength",group:"hombros"});
     assert.deepEqual((await read()).history,seed.history);
@@ -796,6 +819,13 @@ async function journalScenario(browser,width,height) {
     await page.locator("[data-photo]").setInputFiles({name:"machine.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpg,"base64")});
     await page.locator(".photos img").waitFor();
     await press("Entreno");await click(page.locator('.day-card[data-day="3p1-a"]'));
+    await click(page.locator("[data-before] summary"));
+    for (const [k,v] of Object.entries({sleep:"Bueno",energy:"Alta",pain:"Ninguna",fatigue:"Baja"}))
+      await click(page.locator(`[data-pulse="${k}"][data-answer="${v}"]`));
+    await view("[data-before]","entrevista");
+    assert.deepEqual((await read()).wellness.filter(w=>w.date==="2026-12-18"),[
+      {date:"2026-12-18",sleep:"Bueno",stress:"Medio",motivation:"Alta",available:"35",energy:"Alta",pain:"Ninguna",fatigue:"Baja"}
+    ]);
     await click(page.locator("[data-time-day] summary"));
     assert.match(await page.locator("[data-duration]").innerText(),/35 min.*Elevaciones laterales.*Si queda/);
     await view("[data-duration]","tiempo");
@@ -857,11 +887,24 @@ async function journalScenario(browser,width,height) {
     assert.match(await live.innerText(),/65 kg × 5.*RIR 0/);
     await set.locator("[data-field=reps]").fill("8");
     await click(live.locator(":scope > summary"));
+    await click(page.locator("[data-survey] summary"));
+    await click(page.locator("[data-pulse=difficulty][data-answer='Difícil']"));
+    await click(page.locator("[data-pulse=reserve][data-answer=Poca]"));
+    await page.locator("[data-hardest]").selectOption("3p1-inclinado");
+    assert.equal(await page.locator("[data-hardest] option").count(),2);
+    await view("[data-survey]","valoracion");
+    await page.reload();
+    assert.equal((await read()).activeSession.exitSurvey.reserve,"Poca");
     await weight.fill("650");await press("FINALIZAR ENTRENAMIENTO");await press("GUARDAR PARCIAL");
     await press("REVISAR");assert.deepEqual((await read()).history,seed.history);
     await weight.fill("65");
     await press("FINALIZAR ENTRENAMIENTO");await press("GUARDAR PARCIAL");
+    await click(page.locator("[data-survey] summary"));
+    await click(page.locator("[data-pulse=accuracy][data-answer=Altos]"));
+    await click(page.locator(".report > summary"));
+    assert.match(await page.locator("[data-coach-week]").innerText(),/Press inclinado.*altos: 1/s);
     const closed=await read();
+    assert.deepEqual(closed.history[0].exitSurvey,{difficulty:"Difícil",reserve:"Poca",hardest:"3p1-inclinado",accuracy:"Altos"});
     assert.deepEqual(closed.history.slice(1),seed.history);assert.equal(closed.history[0].exercises[0].workingSets[0].weight,"65");
     assert.match(await home.innerText(),/RIR 0 frente a 2/);
     await press("Historial");
@@ -895,7 +938,7 @@ async function journalScenario(browser,width,height) {
   } finally {await context.close();}
 }
 
-// Migración real de interfaz: servimos los archivos del commit publicado 8.1,
+// Migración real de interfaz: servimos los archivos del commit publicado 8.4,
 // no solo un número de versión cambiado. Mismo origen, datos sintéticos.
 async function releaseUpgradeScenario(browser) {
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -905,7 +948,7 @@ async function releaseUpgradeScenario(browser) {
     const press=label=>page.getByRole("button",{name:label,exact:true}).click();
     const raw=()=>page.evaluate(()=>localStorage.getItem("entreno.data"));
     await page.goto(origin);await page.waitForFunction(()=>navigator.serviceWorker.controller);
-    assert.match(await page.locator("script").first().getAttribute("src"),/8\.1/);
+    assert.match(await page.locator("script").first().getAttribute("src"),/8\.4/);
     await press("VER ENTRENAMIENTO A");await press("COMENZAR ENTRENAMIENTO");
     const set=page.locator(".set-card").first();
     await set.locator('[data-field=weight]').fill("42.5");
@@ -923,27 +966,27 @@ async function releaseUpgradeScenario(browser) {
     await page.evaluate(async()=>{
       const r=await navigator.serviceWorker.ready;
       for(let i=0;i<100&&!r.waiting;i++)await new Promise(resolve=>setTimeout(resolve,100));
-      if(!r.waiting)throw Error("Falta worker 8.4");
+      if(!r.waiting)throw Error("Falta worker 8.6");
     });
     await page.close();
     const next=await context.newPage();await next.goto(new URL("/probe",origin).href);
     await next.evaluate(async()=>{
       const reg=await navigator.serviceWorker.getRegistration("/entreno/");
       for(let i=0;i<100;i++){
-        if(reg.active?.state==="activated"&&!reg.waiting&&!(await caches.has("entreno-3p1-static-8.1"))&&await caches.has("entreno-3p1-static-8.4"))return;
+        if(reg.active?.state==="activated"&&!reg.waiting&&!(await caches.has("entreno-3p1-static-8.4"))&&await caches.has("entreno-3p1-static-8.6"))return;
         await new Promise(resolve=>setTimeout(resolve,100));
       }
-      throw Error("Falta relevo 8.4");
+      throw Error("Falta relevo 8.6");
     });
     await context.setOffline(true);
     assert.ok((await next.goto(origin)).fromServiceWorker());
-    assert.match(await next.locator("script").first().getAttribute("src"),/8\.4/);
+    assert.match(await next.locator("script").first().getAttribute("src"),/8\.6/);
     assert.equal(await next.evaluate(()=>localStorage.getItem("entreno.data")),saved);
     assert.equal(await next.evaluate(k=>localStorage.getItem(k),key),saved);
     await next.getByRole("button",{name:"REANUDAR SESIÓN",exact:true}).click();
     assert.equal(await next.locator(".set-card").first().locator('[data-field=weight]').inputValue(),"70");
     assert.equal(await next.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history[0].exercises[0].workingSets[0].weight),"42.5");
-    console.log("✓ Actualización real 8.1 → 8.4, historial, copia y sesión pausada intactos sin red");
+    console.log("✓ Actualización real 8.4 → 8.6, historial, copia y sesión pausada intactos sin red");
   } finally {previousRelease=false;await context.close();}
 }
 

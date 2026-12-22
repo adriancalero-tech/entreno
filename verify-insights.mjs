@@ -28,6 +28,123 @@ export function verifyInsights(api,check,saved) {
     return data;
   };
   const learn=api.Adaptive, coach84=api.Review;
+  const F=api.Forecast, V=api.Interview;
+  check("8.5 · valoraciones válidas en V5, sin duplicados ni ejercicios pendientes u omitidos",()=>{
+    const s=entry(a,0,today), ex=s.exercises[0];
+    s.exitSurvey={difficulty:"Difícil",reserve:"Poca",accuracy:"Altos",hardest:ex.id};
+    const data=seed81([s]), raw=api.storage.export(data);
+    assert.deepEqual(plain(V.survey(api.storage.import(raw).history[0])),s.exitSurvey);
+    assert.match(V.record(s),/Press inclinado/);
+    s.exitSurvey.hardest=s.exercises[1].id;
+    s.exitSurvey.accuracy="<script>";
+    assert.doesNotMatch(V.record(s),/Más difícil|script/);
+    ex.status="skipped";
+    assert.equal(V.record(s),"");
+    assert.equal(V.closing(s),"");
+  });
+  check("8.5 · informe: cruce de semana, cautela, parciales y sensaciones sin atribuir causas",()=>{
+    const h=series([8,8,8,8]), from=I.plus(today,-14);
+    h[3].finishedAt=I.plus(today,1)+"T10:00:00Z";
+    h[3].exitSurvey={difficulty:"Difícil",hardest:h[3].exercises[0].id,accuracy:"Altos"};
+    const w=h.map((s,i)=>({date:I.sessionDate(s),fatigue:"Baja",sleep:i<2?"Bueno":"Malo",energy:"Media",pain:"Ninguna"}));
+    const r=J.summary(h,[],w,from,today), raw=JSON.stringify(h);
+    const html=V.balance(h,w,from,today,r);
+    assert.match(html,/12\/12.*Press inclinado.*altos: 1.*6\/6.*6\/6.*no implica causalidad/);
+    assert.doesNotMatch(V.balance(h,w.slice(1),from,today,r),/causalidad/);
+    assert.equal(V.balance(h,w,I.plus(today,1),I.plus(today,2),r),"");
+    assert.equal(JSON.stringify(h),raw);
+  });
+  check("8.5 · cierres importados ilegibles con inicio válido cuentan una vez, sin borradores ni futuro",()=>{
+    const h=series([8,8,8,8]);
+    h[0].finishedAt="fecha antigua";h[1].finishedAt=null;h[2].finishedAt=I.plus(today,1)+"T10:00:00Z";
+    h[0].exitSurvey={difficulty:"Difícil"};
+    seed81(h);
+    const past=J.reportHistory(now81), from=I.plus(today,-14);
+    const r=J.summary(past,[],[],from,today);
+    assert.equal(r.sessions,2);
+    assert.equal(r.sets,6);
+    assert.match(V.balance(past,[],from,today,r),/6\/6.*Sesiones difíciles.*: 1/);
+  });
+  check("8.6 · ambas pautas de sentadilla sin activar la alternativa ni mezclar muestras",()=>{
+    const data=seed81(), id="3p1-sentadilla", gear="Barra libre";
+    const two=entry(b,0,"2026-03-26",80,7,gear,"3");
+    data.settings.thirdSquatSet=true;
+    const three=entry(b,0,"2026-03-29",80,7,gear,"3");
+    for (const enabled of [true,false]) {
+      data.settings.thirdSquatSet=enabled;
+      const plans=F.patterns(id,gear);
+      assert.deepEqual(plain(plans.map(p=>p.workingSets.length)),enabled?[3,2]:[2,3]);
+      assert.deepEqual(plain(plans.map(p=>p.alternative)),[false,true]);
+      for (const p of plans) assert.equal(F.samples(p,[two,three],today).length,1);
+      assert.equal(data.settings.thirdSquatSet,enabled);
+      assert.equal(api.createSession(b).exercises[0].workingSets.length,enabled?3:2);
+    }
+    seed81();
+  });
+  check("8.6 · S1: dispersión, margen, tendencia y día excepcional sin inventar muestras",()=>{
+    const h=series([7,8,7,8,10]), ex=h[0].exercises[0];
+    h[0].exercises[0].workingSets[0].actualRir="0";
+    const p=F.samples(ex,h,today), out=F.predict(p,60,today);
+    assert.deepEqual(plain(out),{n:5,hits:4,min:7,max:10,center:8,deviation:Math.sqrt(1.2),delta:1.5,exceptional:true});
+    assert.equal(F.predict(p.slice(2),60,today),null);
+    assert.equal(F.predict(p,62.5,today),null);
+    assert.equal(F.predict(p,60,I.plus(today,24)),null);
+    assert.equal(F.predict(p,0,today),null);
+  });
+  check("8.6 · pesos intermedios solo con evidencia a ambos lados, nunca fuera del equipo",()=>{
+    const h=recent([60,60,60,65,65,65]), data=seed81(h), ex=h[0].exercises[0];
+    for(const s of h.slice(0,3)) s.exercises[0].workingSets[0].reps="10";
+    const p=F.samples(ex,h,today);
+    assert.equal(F.predict(p,62.5,today).center,9);
+    assert.equal(F.predict(p,67.5,today),null);
+    assert.equal(F.predict(p.slice(1),62.5,today),null);
+    data.settings.gear={"3p1-inclinado|barra":{weights:[60,65]}};
+    assert.match(F.describe(p,62.5,today,ex),/no figura/);
+    assert.match(F.describe(p,NaN,today,ex),/válido/);
+  });
+  check("8.6 · selección por equipo, pauta y día: sin parciales, enlaces, incidencias ni futuro",()=>{
+    const h=series([8,8,8,8,8,8,8,8,8,8]), ex=h[0].exercises[0];
+    const set=i=>h[i].exercises[0].workingSets[0];
+    set(1).completed=false;set(2).linked=true;set(3).actualRir="";set(4).weight="70";
+    set(5).formFlags=["Molestia"];set(6).targetRir="3";set(7).variant="Máquina 10";
+    h[8].finishedAt=I.plus(today,1)+"T10:00:00Z";
+    h.push(entry(a,0,I.sessionDate(h[9]),60,9));
+    seed81(h);
+    assert.equal(F.samples(ex,h,today).length,2);
+    assert.equal(F.patterns("3p1-plano","Barra").length,0);
+    assert.deepEqual(plain(F.patterns("3p1-plano","Mancuernas").map(x=>x.workingSets.length)),[2,3]);
+    assert.equal(F.patterns(ex.id,"Máquina").length,0);
+  });
+  check("8.6 · cinco métodos con los mismos días; ni el mismo día ni el futuro anticipan la respuesta",()=>{
+    const h=series([8,8,8,8,8,8,8,8]), data=seed81(h), ex=F.patterns("3p1-inclinado","Barra")[0];
+    h[3].exitSurvey={reserve:"Poca"};
+    const snap=JSON.stringify(data), trials=F.replay(ex,h,today);
+    assert.equal(trials.length,4);
+    assert.equal(trials[0].targets.length,5);
+    assert.equal(trials[0].targets[4],8);
+    assert.equal(trials[0].targets[3],trials[0].targets[2]-1);
+    assert.equal(JSON.stringify(data),snap);
+    h[4].exercises[0].workingSets[0].reps="9";
+    h[4].exitSurvey={difficulty:"Difícil"};
+    h.at(-1).exercises[0].workingSets[0].weight="70";
+    assert.deepEqual(F.replay(ex,h,today)[0].targets,trials[0].targets);
+  });
+  check("8.6 · simulaciones de solo lectura; agenda, D opcional, recuperación y sesión abierta",()=>{
+    const h=series([8,8,8,8]), data=seed81(h), ex=F.patterns("3p1-inclinado","Barra")[0];
+    data.plans=[{date:I.plus(today,1),dayId:"rest"},{date:I.plus(today,2),dayId:a.id}];
+    const raw=JSON.stringify(data);
+    assert.match(F.tomorrow(now81),/Descanso.*A cercana.*opcional/);
+    assert.equal(F.context(ex,now81).data.length,4);
+    assert.equal(JSON.stringify(data),raw);
+    data.wellness=[{date:today,pain:"Articular"}];
+    assert.match(F.context(ex,now81).warning,/articular/);
+    data.wellness=[];
+    h.at(-1).exercises[0].workingSets[0].actualRir="";
+    assert.equal(F.context(ex,now81).data,undefined);
+    data.activeSession=api.createSession(a);
+    assert.match(F.context(ex,now81).warning,/abierta/);
+    seed81();
+  });
   check("8.2 · confianza y previsión por carga, equipo, series y RIR, sin cambios de datos",()=>{
     const history=series([8,8,9,9]);
     const data=seed81(history), ex=api.createSession(a).exercises[0];ex.variant="Barra";

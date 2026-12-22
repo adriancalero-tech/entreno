@@ -358,6 +358,7 @@ function renderEvolution() {
     <label>Medida<select data-feature="metric">${Object.entries(metricNames).map(([id,name])=>opt(id,name,uiStats.metric)).join("")}</select></label>
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
     ${relativeLoad(records)}
+    ${Forecast.panel(uiStats.id,uiStats.variant)}
     ${Mentor.profile(uiStats.id,uiStats.variant,from,today)}
     ${replayPanel(uiStats.id,uiStats.variant,from,today)}
     ${change===null?"":`<p class="small">Cambio entre los dos últimos valores comparables: ${change>0?"+":""}${fmtN(change)} ${unit}.</p>`}

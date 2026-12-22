@@ -115,9 +115,15 @@ const Journal=(()=>{
     return {...aggregate,coverage,gains,concerns,rows,recovery:recovery(signals(history,I.plus(to,-13),to),wellness,to)};
   }
   const options=[["week","Esta semana"],["week-prev","Semana anterior"],["month","Este mes"],["month-prev","Mes anterior"]];
+  function reportHistory(now) {
+    // Excluir borradores y cierres futuros. Si el cierre antiguo no se puede
+    // interpretar, aggregate mantiene el recuento por fecha de inicio válida.
+    return referenceHistory().filter(s=>s.finishedAt && !(Date.parse(s.finishedAt)>now));
+  }
   function reportBody(key,today=I.dateKey()) {
     const {from,to}=period(today,key);
-    const r=summary(referenceHistory(),state.plans,state.wellness,from,to);
+    const history=reportHistory(Date.now());
+    const r=summary(history,state.plans,state.wellness,from,to);
     const minutes=Math.round(r.minutes.reduce((sum,n)=>sum+n,0));
     const headline=r.recovery.text || (r.concerns.length?"Prioridad: "+r.concerns[0].name+". "+r.concerns[0].detail:
       r.gains.length?"Consolida tu mejora en "+r.gains[0].name+" respetando el RIR.":
@@ -134,6 +140,7 @@ const Journal=(()=>{
       <small>Completas + parciales (P) · * D opcional</small>
       <p class="small">${r.minutes.length?minutes+" min registrados":"Sin duración registrada"}${r.due?" · Agenda: "+r.met+"/"+r.due+" completas":""}</p>
       <p class="personal small">${escapeHtml(headline)}</p>
+      ${key.startsWith("week")?Interview.balance(history,state.wellness,from,to,r):""}
       ${r.gains.length?`<h3>Tus avances</h3><ul>${list(r.gains)}</ul>`:""}
       ${r.concerns.length?`<h3>Para revisar</h3><ul>${list(r.concerns)}</ul>`:""}
       ${other.length?`<details><summary>Otros resultados · ${other.length}</summary><ul>${list(other)}</ul></details>`:""}
@@ -151,5 +158,5 @@ const Journal=(()=>{
   }
   document.addEventListener("toggle",e=>{if(e.target.matches?.(".report"))update(e.target);},true);
   document.addEventListener("change",e=>{if(e.target.matches?.("[data-report]"))update(e.target.closest(".report"));});
-  return {signal,signals,recovery,recoveryCard,period,summary,panel};
+  return {signal,signals,recovery,recoveryCard,period,summary,reportHistory,panel,update};
 })();

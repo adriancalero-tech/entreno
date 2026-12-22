@@ -561,7 +561,9 @@ function renderHome() {
     <h2>${active ? (active.pausedAt ? "En pausa · " : "En curso · ") + escapeHtml(active.dayName) : "Siguiente en la secuencia · " + next.letter + " — " + next.name + (next.optional ? " (opcional)" : "")}</h2>
     <p class="muted">${last?"Última sesión: "+escapeHtml(last.dayName)+". ":""}A → B → C · D opcional</p>
     ${active ? "" : planningPanel(next)}${nextAction}</section>
+    ${active?"":Interview.closing(last,true)}
     ${Trainer.panel()}${Direction.panel()}
+    ${active?"":Forecast.planning(next)}
     ${active?"":Debrief.panel(last,"home")}
     ${Readiness.panel(active?activeDay():next)}${Review.panel()}${wellnessForm()}
     <h2>${active?"Consultar entrenamientos":"Elige qué entrenar hoy"}</h2>
@@ -584,6 +586,7 @@ function renderDay() {
   main.innerHTML = `<section class="panel"><p class="eyebrow">${day.optional ? "OPCIONAL" : "PRINCIPAL"}</p><h2>${day.letter} — ${day.name}</h2>
     <p>${day.subtitle}</p><p class="muted">${day.exercises.length} ejercicios · ${workingCount} series efectivas</p>
     ${!active ? planningPanel(day) : ""}
+    ${active?"":Interview.preview()}
     ${day.exercises.some(ex => ex.thirdSet) ? '<label class="toggle">Tercera serie de sentadilla en nuevas sesiones B<input type="checkbox" data-setting="thirdSquatSet" ' + (state.settings.thirdSquatSet ? "checked" : "") + '></label>' : ""}
     ${active ? `<button class="button full" data-action="resume-session">REANUDAR · ${escapeHtml(active.dayName)}</button>` :
       `${day!==next?`<p class="day-goal">Has elegido ${day.letter} en lugar de ${next.letter}. Al finalizar seguirá ${following.optional?"D (opcional) o A":following.letter}. No se registran días saltados.</p>`:""}
@@ -613,6 +616,7 @@ function renderSession() {
     <section class="exercise-list${s.guided?" guided":""}">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
     ${sessionTools(s)}${wellnessForm()}
     <section class="panel session-finish"><h2>Cierre de sesión</h2>
+      ${Interview.closing(s)}
       <p class="muted">Finalizar guarda las series registradas${dayById(s.dayId) ? " y avanza el ciclo" : ""}. Pausar conserva el ejercicio y el descanso para continuar más tarde.</p>
       <button class="button full" data-action="finish-session">FINALIZAR ENTRENAMIENTO</button>
       <button class="button secondary full" data-action="pause-session">PAUSAR ENTRENAMIENTO</button>
@@ -762,7 +766,7 @@ function renderHistorySession(session) {
   const editing=editingHistoryId===session.id&&historyDraft;
   const shown=editing?historyDraft:session;
   return `<details class="panel history-item" data-session="${escapeHtml(session.id)}" ${editing?"open":""}><summary><div class="row"><div><h3>${escapeHtml(shown.dayName)}</h3><span class="muted small">${formatDate(shown.finishedAt || shown.startedAt)}</span></div><span class="badge">${dayById(shown.dayId) || shown.result ? ((shown.result || sessionResult(shown)) === "complete" ? "COMPLETA · " : "PARCIAL · ") : ""}${sessionDuration(shown)}</span></div></summary>
-    ${editing?"":Debrief.panel(session,"history")}
+    ${editing?"":Interview.record(session)+Debrief.panel(session,"history")}
     ${shown.exercises.map((exercise,exerciseIndex)=>renderHistoryExercise(exercise,exerciseIndex,Boolean(editing))).join("")}
     <div class="history-actions">${editing?`<button class="button secondary" data-action="cancel-history-edit">CANCELAR EDICIÓN</button><button class="button" data-action="save-history-edit" data-session="${escapeHtml(session.id)}">GUARDAR CAMBIOS</button>`:`<button class="button secondary" data-action="edit-history" data-session="${escapeHtml(session.id)}">EDITAR</button><button class="button danger-outline" data-action="delete-history" data-session="${escapeHtml(session.id)}">ELIMINAR SESIÓN</button>`}</div></details>`;
 }
@@ -1210,6 +1214,8 @@ async function importData(file) {
 document.addEventListener("click", event => {
   const button=event.target.closest("button");if(!button)return;const {action}=button.dataset;
   if(button.dataset.route){route=button.dataset.route;selectedDayId=null;render();return;}
+  if(!storage.readError && button.dataset.pulse) return Interview.respond(button);
+  if(!storage.readError && button.dataset.try) return Forecast.simulate(button);
   if(!storage.readError && trackingAction(button))return;
   if(!storage.readError && action==="form-mark") return Mentor.mark(button);
   if(!storage.readError && button.dataset.adapt) return Adaptive.annotate(button);
@@ -1259,6 +1265,8 @@ document.addEventListener("click", event => {
 });
 
 document.addEventListener("change", event => {
+  if(!storage.readError && event.target.matches("[data-hardest]")) return Interview.respond(event.target);
+  if(!storage.readError && event.target.matches("[data-short-plan],[data-focus]")) return Forecast.refreshBudget();
   if(!storage.readError && trackingChange(event.target))return;
   if(!storage.readError && featureChange(event.target))return;
   const el=event.target;if(el.matches("input[data-field]"))updateInput(el);

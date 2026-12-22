@@ -69,6 +69,20 @@ La ficha diaria opcional registra energía, fatiga, agujetas, molestia muscular/
 - Por ejercicio **y variante exacta**: carga máxima, mejores repeticiones a la carga de referencia (la más alta de la última exposición del periodo), detalle de series, y volumen registrado = kg anotados × reps. En unilaterales con ambos lados registrados se suman las reps para volumen y se usa el lado de menos reps para rendimiento. No se duplican por defecto los kg de mancuernas. Una sesión parcial puede tener menos volumen sin que haya caído la fuerza.
 - La mejor serie se ordena por carga y después por reps. Los récords históricos se separan del mejor resultado del periodo. La 1RM **estimada** usa Epley, kg × (1 + reps / 30), solo en los básicos bilaterales con barra libre identificada, 2–10 reps y RIR anotado 0–2. No es una medición ni una carga prescrita. No se interpolan puntos ni se inventan pesos, RIR o repeticiones ausentes.
 
+## Entreno 8.5–8.6 · entrevista, balance y simulaciones
+
+Se entregan juntas en la 8.6. Sin cuentas, API, modelos externos ni pagos. Se mantiene la rutina 3+1, la progresión y el formato V5. Conservar el mismo origen y navegador importa: no hay sincronización entre dispositivos.
+
+**8.5 · Antes y después.** En la vista previa, «¿Cómo llegas hoy?» actualiza Recuperación de hoy sin duplicarla. Recuperación muscular buena corresponde a fatiga baja y viceversa. En el cierre (o en Inicio para la última sesión del día) puedes valorar dificultad, energía final y ajuste de los pesos, y señalar el ejercicio más difícil entre los realizados. Las respuestas opcionales viajan con la sesión en el JSON como `exitSurvey`. Otro toque quita una respuesta. No sustituyen a las series ni al RIR. El informe semanal combina resultados y sensaciones para proponer hasta tres prioridades. Los recuentos se asignan al día de inicio. El contraste con la recuperación diaria requiere dos fechas por grupo con las cuatro respuestas, y no demuestra causalidad.
+
+**8.6 · Evolución → Por ejercicio → ¿Y si cambio el peso?** Estima repeticiones de la primera serie (S1) por equipo y pauta del 3+1, si hay referencia reciente y la progresión admite mostrar objetivos. Usa hasta 12 días en 12 semanas con todas las efectivas comparables, carga uniforme positiva, ejecución sin incidencias y RIR registrado. Admite equivalencias automáticas compatibles, no vínculos manuales. Una sesión parcial puede aportar un ejercicio completo. Separamos, por ejemplo, el press plano de dos y de tres series. En sentadilla también se pueden comparar ambas pautas: la configurada aparece primero y simular la otra no la activa.
+
+- Con cuatro días a la misma carga muestra media, dispersión, rango observado, tendencia y frecuencia de cumplir el mínimo de reps y RIR; no garantiza el próximo resultado. Con cinco, destaca si la última S1 supera en dos o más reps todas las anteriores con margen suficiente.
+- Solo interpola pesos no observados entre dos cargas cercanas (hasta 10 % entre sí) con tres días por carga y medias coherentes. No extrapola. El botón +2,5 kg parte de la última carga comparable, no suma sobre lo escrito. La vuelta tras 14 días es una referencia prudente, no una nueva prescripción.
+- Compara cinco métodos al reunir tres días comunes: base, conservador, personalizado, ajustado por esfuerzo previo y media. Reconstruye objetivos con días anteriores y saltos estándar, sin información del resultado de prueba salvo el peso a contrastar. Mide el error absoluto medio de reps a igual peso. No cambia el método de progresión real.
+
+**Inicio → ¿Y si hago D mañana o solo tengo 40 min?** Contrasta agenda, solapamiento y ciclo; D sigue siendo opcional. Para 40 minutos prioriza según tus preferencias y descansos. No guarda nada en la agenda ni altera el orden o los ejercicios.
+
 ## Entreno 8.2–8.4 · aprendizaje y seguimiento locales
 
 Se publican juntas en la 8.4. No hacen falta cuentas, API, modelos externos ni suscripciones. Las anotaciones son opcionales en el formato V5, sin reescribir los históricos. El programa, los descansos, los temporizadores y las variantes del 3+1 se mantienen.

@@ -276,6 +276,15 @@ dialog::backdrop { background: rgb(0 0 0 / 75%); backdrop-filter: blur(3px); }
 .pace strong,.report h3 {color:var(--accent)}
 .report,.gear,.recovery-flag { overflow-wrap:anywhere; }
 .report .session-summary { margin:12px 0; }
+.pulse {margin:12px 0;overflow-wrap:anywhere}
+.pulse summary,[data-what-if] summary,.forecast-block summary {cursor:pointer;min-height:44px;padding:10px 0;font-weight:700}
+.pulse [role=group] {font-size:.9rem;font-weight:600}
+.pulse-options {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px;margin:6px 0 14px}
+.pulse-options button {min-width:0;min-height:44px;padding:6px 2px;background:var(--surface-2);color:var(--text);border-radius:11px;border:1px solid var(--border);font-size:.81rem;font-weight:700;overflow-wrap:anywhere}
+.pulse-options [aria-pressed=true] {background:var(--accent);color:#101500}
+.forecast-block,[data-simulator] {overflow-wrap:anywhere;padding-bottom:8px}
+.forecast-block [data-estimate] {border-left:3px solid var(--accent);padding-left:12px}
+[data-coach-week] ol {padding-left:20px;margin-top:3px}
 .report .coverage { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:8px; }
 .coverage span { background:var(--surface-2);border-radius:8px;padding:8px 2px;font-size:.81rem;text-align:center; }
 .coverage b { color:var(--accent); }
