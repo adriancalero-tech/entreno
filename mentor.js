@@ -169,7 +169,11 @@ const Mentor=(()=>{
       }
     }
     const lastResult=results[0];
+    const learning=Adaptive.feedbackText(samples);
+    const contextNotes=Adaptive.context(samples,history);
     return `<details class="trainer-profile"><summary>Memoria del entrenador · ${results.length} ${results.length===1?"propuesta":"propuestas"}</summary>
+      ${learning?`<p>${escapeHtml(learning)}</p>`:""}
+      ${contextNotes?`<p>${escapeHtml(contextNotes)}</p><small>Reps totales de media a igual carga. Son coincidencias, no causas.</small>`:""}
       ${results.length?`<p>${Object.entries(kindLabels).map(([k,name])=>counts(k)?name+": "+counts(k):"").filter(Boolean).join(" · ")}</p>
         <p>Última · ${fmtDay(lastResult.day)} · S${lastResult.i+1}<br>${escapeHtml(describe(lastResult.ex,lastResult.t))}
         <br>Real: ${escapeHtml(kgText(lastResult.t.weight)+" × "+repText(lastResult.t)+" · RIR "+(lastResult.t.actualRir||"—"))}</p>`:

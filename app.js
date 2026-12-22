@@ -405,7 +405,8 @@ function progression(ex,now=Date.now(),inSession=state.activeSession?.exercises.
   const history=referenceHistory(ex.id).filter(s=>Date.parse(s.finishedAt)<=now);
   const model=Insights.coach(ex,history,state.settings,wellness,today,recent);
   const plan=inSession ? Insights.liveCoach(ex,model,state.settings,wellness,now,sessionBelowUsual(state.activeSession,now)) : model.plan;
-  return Equipment.available(ex,Mentor.adapt(ex,plan,history,today,inSession?state.activeSession:null));
+  const adapted=Mentor.adapt(ex,plan,history,today,inSession?state.activeSession:null);
+  return Equipment.available(ex,Adaptive.adapt(ex,adapted,model.samples,inSession,now));
 }
 
 function expectedWorkingWeight(exercise) {
@@ -562,7 +563,7 @@ function renderHome() {
     ${active ? "" : planningPanel(next)}${nextAction}</section>
     ${Trainer.panel()}${Direction.panel()}
     ${active?"":Debrief.panel(last,"home")}
-    ${Readiness.panel(active?activeDay():next)}${wellnessForm()}
+    ${Readiness.panel(active?activeDay():next)}${Review.panel()}${wellnessForm()}
     <h2>${active?"Consultar entrenamientos":"Elige qué entrenar hoy"}</h2>
     <p class="small muted">${active?"Reanuda o cierra la sesión actual antes de empezar otra.":"Puedes cambiar el orden. Solo se guardará el entrenamiento que finalices."}</p>
     <section class="day-grid" aria-label="Plantillas de entrenamiento">${workoutProgram.days.map(day => `
@@ -608,7 +609,8 @@ function renderSession() {
   main.innerHTML = `<section class="session-summary"><div class="stat"><strong>${done}/${total}</strong><span>EFECTIVAS</span></div><div class="stat"><strong>${completedExercises}/${s.exercises.length}</strong><span>EJERCICIOS${skippedExercises ? ` · ${skippedExercises} omit.` : ""}</span></div><div class="stat"><strong>${sessionDuration(s)}</strong><span>TIEMPO</span></div></section>
     ${pending?'<button class="button full session-jump" data-action="jump-set">IR A LA SERIE PENDIENTE</button>':""}
     ${Trainer.panel()}${Debrief.panel(s,"live")}
-    <section class="exercise-list">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
+    <button class="button secondary full guided-switch" data-action="guided" aria-pressed="${!!s.guided}">${s.guided?"Ver todas las series":"Guía de serie · vista rápida"}</button>
+    <section class="exercise-list${s.guided?" guided":""}">${s.exercises.map((ex, exIndex) => renderExercise(ex, exIndex, day)).join("")}</section>
     ${sessionTools(s)}${wellnessForm()}
     <section class="panel session-finish"><h2>Cierre de sesión</h2>
       <p class="muted">Finalizar guarda las series registradas${dayById(s.dayId) ? " y avanza el ciclo" : ""}. Pausar conserva el ejercicio y el descanso para continuar más tarde.</p>
@@ -655,7 +657,7 @@ function renderExercise(ex, exIndex, day) {
   const maxReps = Math.max(...ex.workingSets.map(set => set.maxReps));
   return `<details class="exercise-card ${done ? "done" : ""} ${skipped ? "skipped" : ""} ${current ? "current" : ""}" data-exercise="${exIndex}" ${current || skipped ? "open" : ""}>
     <summary class="exercise-summary"><div><span class="badge ${done ? "accent" : skipped ? "warning" : ""}">${label}</span><h3>${escapeHtml(ex.name)}</h3><div class="exercise-meta"><span>${ex.warmupSets.length} aprox. · ${ex.workingSets.length} efectivas</span><span>${minReps}-${maxReps} reps${ex.note ? " por pierna" : ""}</span><span>RIR ${escapeHtml(ex.workingSets.map(set=>set.targetRir).join(" / "))}</span><span>Entre series: ${formatTime(ex.restSeconds)}</span><span>Al siguiente: ${formatTime(ex.transitionRestSeconds)}</span></div></div></summary>
-    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${recommendation}${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${uncertainPanel(ex.id)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>`}</details>`;
+    ${skipped ? `<div class="exercise-actions"><p class="muted small">Este ejercicio y sus aproximaciones pendientes no contarán como realizados.</p><button class="button secondary full" data-action="recover-exercise" data-exercise="${exIndex}">RECUPERAR EJERCICIO</button></div>` : `${current && state.activeSession.guided?'<div class="series-guide">':""}${recommendation}${renderExerciseOptions(ex, exIndex, programEx)}${renderLastWeights(ex)}${uncertainPanel(ex.id)}${ex.info ? `<button type="button" class="exercise-info" data-action="exercise-info" data-exercise="${exIndex}">ⓘ Indicaciones de aproximación</button>` : ""}${renderWarmupBlock(ex, exIndex, programEx, current)}<div class="sets working-block"><div class="block-title"><span>SERIES EFECTIVAS</span><small>${ex.workingSets.length}</small></div>${ex.workingSets.map((set,setIndex)=>renderSet(set,exIndex,setIndex)).join("")}${!done ? `<button class="button ghost full" data-action="skip-exercise" data-exercise="${exIndex}">SALTAR EJERCICIO</button>` : ""}</div>${current && state.activeSession.guided?"</div>":""}`}</details>`;
 }
 
 function variantTag(record) {
@@ -857,10 +859,13 @@ function toggleSet(exIndex, setIndex, reviewed=false) {
       startTimer(exerciseDone ? (ex.transitionRestSeconds ?? ex.restSeconds) : ex.restSeconds, exIndex, exerciseDone ? "between-exercises" : "between-sets", exerciseDone ? next : null);
     }
   } else {
+    delete set.beganAt;
+    if (ex.workingSets[setIndex+1]) delete ex.workingSets[setIndex+1].beganAt;
     ex.status=ex.workingSets.some(item=>item.completed)?"active":"pending";
     makeExerciseCurrent(s,exIndex);
   }
   persist(); renderSession();
+  if (s.guided && set.completed) main.querySelector(".current .coach")?.scrollIntoView({block:"start"});
 }
 
 function toggleWarmup(exIndex, setIndex) {
@@ -868,6 +873,7 @@ function toggleWarmup(exIndex, setIndex) {
   if(!set||exerciseStatus(exercise)==="skipped"||set.status==="skipped")return;
   if(set.status!=="completed"&&(set.weight===""||set.reps===""||Number(set.weight)<0||!Number.isInteger(Number(set.reps)))){notify("Introduce un peso y repeticiones válidos");return;}
   const completing=set.status!=="completed";
+  delete set.warmFeeling;
   set.status=completing?"completed":"pending";set.completed=completing;set.completedAt=completing?new Date().toISOString():null;set.skippedByExercise=false;
   makeExerciseCurrent(session,exIndex);
   if(completing){
@@ -877,6 +883,7 @@ function toggleWarmup(exIndex, setIndex) {
     startTimer(set.restSeconds||exercise.restSeconds,exIndex,"warmup",null,setIndex,nextLabel);
   }
   persist();renderSession();
+  if (completing) main.querySelector(".current .warm-check")?.scrollIntoView({block:"center"});
 }
 
 function skipWarmup(exIndex,setIndex){
@@ -1122,6 +1129,7 @@ function finishSession() {
   const finish = () => Equipment.confirm(Equipment.finishedEntries(active),()=>{
     if (state.activeSession !== active || state.history.some(s => s.id === active.id)) return;
     const session = { ...structuredClone(active), result, finishedAt: new Date().toISOString(), timer: { status: "idle" } };
+    delete session.guided; // Preferencia temporal para reanudar, no un dato deportivo.
     const next = { ...state, history: [session, ...state.history], activeSession: null };
     if (commitSessionChange(next, dayById(active.dayId) ? "home" : "history")) notify("Entrenamiento guardado");
   });
@@ -1204,6 +1212,13 @@ document.addEventListener("click", event => {
   if(button.dataset.route){route=button.dataset.route;selectedDayId=null;render();return;}
   if(!storage.readError && trackingAction(button))return;
   if(!storage.readError && action==="form-mark") return Mentor.mark(button);
+  if(!storage.readError && button.dataset.adapt) return Adaptive.annotate(button);
+  if(!storage.readError && action==="deload-mark") return Review.mark(button);
+  if(!storage.readError && action==="guided" && state.activeSession && !state.activeSession.pausedAt) {
+    const activeSession={...state.activeSession,guided:!state.activeSession.guided};
+    if (replaceFeatureState({...state,activeSession})) renderSession();
+    return;
+  }
   if(!storage.readError && featureClick(button))return;
   if(action==="skip-optional")skipOptional();
   else if(action==="save-exercise-options")saveExerciseOptions(button);

@@ -27,6 +27,110 @@ export function verifyInsights(api,check,saved) {
     api.setState(data);
     return data;
   };
+  const learn=api.Adaptive, coach84=api.Review;
+  check("8.2 · confianza y previsión por carga, equipo, series y RIR, sin cambios de datos",()=>{
+    const history=series([8,8,9,9]);
+    const data=seed81(history), ex=api.createSession(a).exercises[0];ex.variant="Barra";
+    const snap=JSON.stringify(data);
+    const plan=api.progression(ex,now81,false);
+    const p=learn.confidence(ex,plan,now81);
+    assert.equal(p.n,4);assert.equal(p.level,"alta");assert.equal(p.forecast,9);
+    assert.equal(learn.confidence({...ex,variant:"Mancuernas"},plan,now81).level,"insuficiente");
+    assert.equal(learn.confidence(ex,{targets:[{weight:65}]},now81).forecast,null);
+    assert.equal(JSON.stringify(data),snap);
+    history.at(-1).exercises[0].workingSets[0].actualRir="";
+    assert.equal(learn.confidence(ex,plan,now81).n,0);
+  });
+  check("8.2 · resultados reales de S1, sesión posterior y confirmación adicional solo con evidencia",()=>{
+    const h=series([8,8,8,8,10,10]);
+    for(const s of h.slice(0,4)) {
+      const t=s.exercises[0].workingSets[0];t.actualRir="1";
+      t.coachGoal={...goal,kind:"raise",reps:8};
+    }
+    const data=seed81(h), ex=api.createSession(a).exercises[0];ex.variant="Barra";
+    const samples=learn.evidence(ex,data.history,today);
+    const {feedback,caution}=learn.learning(samples);
+    assert.equal(feedback.length,4);assert.equal(feedback[0].follow,"met");assert.equal(caution,true);
+    assert.match(learn.feedbackText(samples),/4 exigentes/);
+    const plan=I.coach(ex,h,config,null,today).plan;
+    assert.equal(plan.kind,"raise");
+    const adjusted=api.progression(ex,now81,false);
+    assert.equal(adjusted.kind,"hold");assert.equal(adjusted.targets[0].weight,60);
+    assert.match(adjusted.text,/Confirma un día más/);
+    h[0].exercises[0].workingSets[0].coachGoal.copied=false;
+    h[0].exercises[0].workingSets[0].coachGoal.weight=65;
+    assert.equal(api.progression(ex,now81,false).kind,"raise");
+    assert.equal(learn.adapt(ex,{kind:"hold"},samples,false,now81).targets,undefined);
+    assert.equal(learn.adapt(ex,{kind:"raise",targets:[{weight:62.5}]},[samples[0],...samples],false,now81).kind,"raise");
+  });
+  check("8.3 · aproximación difícil modera, fácil no aumenta y ningún aviso recupera un veto",()=>{
+    const data=seed81(series([10,10]));
+    data.activeSession=api.createSession(a);
+    const ex=data.activeSession.exercises[0];ex.variant="Barra";
+    const p=api.progression(ex,now81,true);
+    assert.equal(p.kind,"raise");
+    for(const w of ex.warmupSets) Object.assign(w,{completed:true,status:"completed",variant:"Barra",completedAt:new Date(now81-2000).toISOString()});
+    const last=ex.warmupSets.at(-1);last.warmFeeling="Difícil";
+    assert.equal(api.progression(ex,now81,true).targets,undefined);
+    last.warmFeeling="Fácil";assert.deepEqual(api.progression(ex,now81,true),p);
+    last.warmFeeling="Difícil";last.variant="Mancuernas";assert.deepEqual(api.progression(ex,now81,true),p);
+    last.variant="Barra";last.completedAt=new Date(now81-86400000).toISOString();
+    assert.deepEqual(api.progression(ex,now81,true),p);
+    last.completedAt=new Date(now81-2000).toISOString();
+    data.wellness=[{date:today,pain:"Articular"}];
+    assert.match(api.progression(ex,now81,true).text,/articular/);
+    const saved=api.storage.import(api.storage.export(data));
+    assert.equal(saved.activeSession.exercises[0].warmupSets.at(-1).warmFeeling,"Difícil");
+  });
+  check("8.3 · espera marcada, equipo y límites temporales; no inventar inicio ni completar",()=>{
+    const s=entry(a,0,today), ex=s.exercises[0], t=ex.workingSets[1];
+    const end=Date.parse(s.finishedAt);
+    ex.workingSets[0].completedAt=new Date(end-180000).toISOString();
+    assert.equal(learn.rest(ex,1,now81),null);
+    t.beganAt=new Date(end-30000).toISOString();
+    assert.equal(learn.rest(ex,1,now81),150);
+    t.variant="Mancuernas";assert.equal(learn.rest(ex,1,now81),null);
+    t.variant="Barra";t.beganAt=new Date(end+1000).toISOString();assert.equal(learn.rest(ex,1,now81),null);
+    t.completed=false;assert.equal(learn.rest(ex,1,end),null);
+    t.beganAt=new Date(end+1000000).toISOString();assert.equal(learn.rest(ex,1,now81),null);
+    assert.equal(t.completed,false);
+  });
+  check("8.3 · diferencia serie aislada, bajada local y varios grupos con datos comparables",()=>{
+    const data=seed81([...series([10,10,10]),...series([10,10,10],1)]);
+    const s=api.createSession(a);data.activeSession=s;
+    const add=(j,i)=>{
+      const ex=s.exercises[j];ex.variant="Barra";
+      Object.assign(ex.workingSets[i],{weight:"60",reps:"8",actualRir:"2",completed:true,
+        completedAt:new Date(now81-(3-i)*240000).toISOString()});
+    };
+    add(0,0);s.exercises[0].workingSets[0].actualRir="1";
+    assert.match(coach84.live(s,now81),/Una serie/);
+    add(0,1);assert.match(coach84.live(s,now81),/localizada/);
+    add(1,0);add(1,1);assert.match(coach84.live(s,now81),/varios grupos/);
+    s.exercises[1].status="skipped";assert.match(coach84.live(s,now81),/localizada/);
+  });
+  check("8.4 · fatiga requiere descensos en grupos diferentes y señales adicionales",()=>{
+    const data=seed81([...series([10,9,8]),...series([10,9,8],1)]);
+    const w=[{date:today,fatigue:"Alta"},{date:I.plus(today,-1),energy:"Baja"}];
+    const review=()=>coach84.fatigue(guide.history(now81),data.wellness,now81);
+    assert.equal(review().deload,false);
+    data.wellness=w;assert.equal(review().deload,true);
+    assert.match(ask("¿Necesito una descarga?").message,/Valora una descarga/);
+    assert.match(coach84.barriers(guide.history(now81),today)[0].action,/recuperación/);
+    data.history=data.history.slice(0,3);assert.equal(review().deload,false);
+    data.history=[];assert.equal(review().deload,false);
+  });
+  check("8.4 · D frente a otra sesión, misma pauta, horas y equipo; descarga antes/después",()=>{
+    const history=[1,5,9,13].flatMap((n,i)=>[entry(a,0,I.plus(today,-n),60,8+i),fullDay(i<2?d:c,n+1)]);
+    const data=seed81(history), raw=JSON.stringify(data), rows=guide.history(now81);
+    assert.match(coach84.compareD(rows),/tras D, 25,5 reps.*23 h.*otra sesión, 31,5 reps/);
+    assert.match(coach84.followUp(rows,I.plus(today,-7)),/30 → 24 reps/);
+    assert.ok(ask("¿Me conviene hacer D?").message.includes("tras D, 25,5 reps"));
+    assert.equal(JSON.stringify(data),raw);
+    history[0].exercises[0].workingSets[0].variant="Otra";
+    assert.match(coach84.compareD(guide.history(now81)),/faltan dos días/);
+    seed81();
+  });
   check("8.0 · prioridades, medidas y objetivo libre no se pisan al exportar/importar V5",()=>{
     const data=seed81([entry(a,0,"2026-03-26")]);
     Object.assign(data.settings,{personalGoal:"Mi objetivo",coachFocus:{goal:"balance",group:"pectorales"},

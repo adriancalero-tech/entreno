@@ -159,7 +159,11 @@ const Debrief=(()=>{
     const report=lazy?null:read(session);
     return `<details class="session-review ${lazy?"":"panel"}" data-review="${mode}">
       <summary>${escapeHtml(title)}${report?`<span>${escapeHtml(report.headline)}</span>`:""}</summary>
-      <div data-breakdown>${report?body(report):""}</div></details>`;
+      <div data-breakdown>${mode==="live"?liveNote(session):""}${report?body(report):""}</div></details>`;
+  }
+  function liveNote(s) {
+    const note=Review.live(s);
+    return note?`<p class="pre-session-note">${escapeHtml(note)}</p>`:"";
   }
   function refreshLive() {
     const box=main.querySelector('[data-review="live"]');
@@ -168,7 +172,7 @@ const Debrief=(()=>{
     box.querySelector("summary span").textContent=report.headline;
     const target=box.querySelector("[data-breakdown]");
     const expanded=Array.from(target.querySelectorAll("details"),item=>item.open);
-    target.innerHTML=body(report);
+    target.innerHTML=liveNote(state.activeSession)+body(report);
     target.querySelectorAll("details").forEach((item,i)=>item.open=expanded[i]);
   }
   document.addEventListener("toggle",e=>{

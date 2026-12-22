@@ -209,9 +209,13 @@ const Trainer=(()=>{
       if (!n || n>240) return reply("¿Cuántos minutos tienes? Prueba «35 min para la A».");
       return reply("Plantilla desde el inicio. "+D.budget(selected,n).text+" "+D.timeNote,intent);
     }
+    if (/\b(descarga|fatiga acumulada|cansancio acumulado)\b/.test(text)) {
+      const {title,notes}=Review.fatigue(data,state.wellness,now);
+      return reply([title,...notes,Review.followUp(data,state.settings.deloadDate)].filter(Boolean).join(" "),"fatigue");
+    }
     if (intent==="optional") {
       const {advice,detail}=D.optional(now);
-      return reply(advice+" "+detail,intent);
+      return reply(advice+" "+detail+" "+Review.compareD(data),intent);
     }
     if (intent==="today") return reply(todayAdvice(data,now,today),intent);
     if (intent==="last") {
@@ -250,7 +254,10 @@ const Trainer=(()=>{
       return reply(intent==="strength"?strength(data,refs):plateau(data,refs,today),intent,target,equipment);
     }
     if (!target || !target.startsWith("3p1-")) return reply("¿En qué ejercicio? Por ejemplo, «press inclinado».",intent);
-    return reply(exerciseAdvice(intent,target,selected,data,equipment,now),intent,target,equipment);
+    const advice=exerciseAdvice(intent,target,selected,data,equipment,now);
+    const note=intent==="progress" && !advice.includes("¿Qué equipo")?
+      Review.barriers(data,today,target).find(x=>advice.startsWith(x.name+" · "))?.action:"";
+    return reply(advice+(note?" "+note:""),intent,target,equipment);
   }
 
   const prompts=["¿Qué toca hoy?","¿Me conviene hacer D?","¿Cómo voy de RIR?","¿Qué peso uso?","Mi última sesión","¿He ganado fuerza?"];

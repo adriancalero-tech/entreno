@@ -105,6 +105,7 @@ function suggestionCard(ex,index) {
   const s=progression(ex);
   const i=ex.workingSets.findIndex(set=>!set.completed);
   const set=ex.workingSets[i], goal=s.targets?.[i];
+  const guided=state.activeSession?.guided && index===state.activeSession.currentExercise && !!goal;
   const key=ex.id+"|"+Insights.variant(ex.variant);
   const label={raise:"Valora subir",reps:"Suma una repetición",reduce:"Valora bajar",live:"Según tu última serie",hold:"Mantén la carga",none:"Falta una referencia"};
   const title=goal?label[s.kind]:"Orientación";
@@ -121,14 +122,17 @@ function suggestionCard(ex,index) {
   return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}" data-position="${i}" data-proposal="${Mentor.goalData(ex,i,s)}">
     <div class="coach-head"><strong>${title}</strong><small>Serie ${i+1}/${ex.workingSets.length} · ${formatTime(ex.restSeconds)}</small></div>
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
-    <p>${escapeHtml(s.text)}</p>
+    ${guided?"":`<p class="advice-text">${escapeHtml(s.text)}</p>`}
+    ${Adaptive.briefing(ex,s,index,guided)}
     ${conditional?.targets?.[i] && untouched(set)?`<p class="small"><b>Si repites ${escapeHtml(equipment)}:</b> ${kgText(conditional.targets[i].weight)} × ${conditional.targets[i].reps}. Confirma el equipo de hoy arriba.</p>`:""}
-    ${goal?`${action}<small>Solo se copia el peso en una serie vacía.</small>`:""}
+    ${goal?action:""}
+    ${guided?`<details class="quick-why"><summary>¿Por qué esta propuesta?</summary><p>${escapeHtml(s.text)}</p>`:""}
+    ${goal?"<small>Solo se copia el peso en una serie vacía.</small>":""}
     ${previous && !Insights.done(previous).some(Mentor.limited)?`<small>Anterior · ${escapeHtml(line(previous.workingSets))}</small>`:""}
     ${completed.length?`<small>Hoy · ${escapeHtml(line(ex.workingSets))}</small>`:""}
     ${s.personal||s.jump||s.trend?.n||s.ago!=null?`<details class="coach-why"><summary>Tu evolución y referencias</summary>${personalNote(s)}${trendText(s.trend)}
       ${s.ago!=null?`<small>Referencia: hace ${s.ago} días${trend}</small>`:""}</details>`:""}
-    ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details class="coach-step"><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label>${Equipment.stepHint(ex)}<button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}</div>`;
+    ${ex.id.startsWith("3p1-") && Insights.identified(ex.variant)?`<details class="coach-step"><summary>Salto de carga · ${kgText(Insights.loadStep(ex,state.settings))}</summary><label>Salto disponible (kg)<input type="number" step="0.05" min="0.05" max="50" data-step value="${escapeHtml(state.settings.variantSteps?.[key]??"")}" placeholder="Predeterminado"></label>${Equipment.stepHint(ex)}<button class="button secondary" data-action="save-step" data-exercise="${index}">Guardar incremento</button></details>`:""}${guided?"</details>":""}</div>`;
 }
 function refreshCoach(control,ex) {
   const repeat=control.closest?.(".set-card")?.querySelector(".repeat");
@@ -157,6 +161,7 @@ function replaceCoach(panel,ex,index) {
   const coach=next.content.firstElementChild;
   if (options) coach.querySelector(".coach-step")?.replaceWith(options);
   if (panel.querySelector(".coach-why")?.open) coach.querySelector(".coach-why")?.setAttribute("open","");
+  if (panel.querySelector(".quick-why")?.open) coach.querySelector(".quick-why")?.setAttribute("open","");
   panel.replaceWith(coach);
 }
 function calendarDay(key,byDate,plans) {
