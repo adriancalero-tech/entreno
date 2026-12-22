@@ -119,12 +119,13 @@ function suggestionCard(ex,index) {
   const completed=Insights.done(ex);
   const previous=goal && latestExercise(ex,true);
   const line=series=>series.map(t=>t.completed?kgText(t.weight)+" × "+repText(t):"–").join("  /  ");
-  return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}" data-position="${i}" data-proposal="${Mentor.goalData(ex,i,s)}">
+  const assessment=Adaptive.confidence(ex,s);
+  return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}" data-position="${i}" data-proposal="${Mentor.goalData(ex,i,s,assessment.level)}">
     <div class="coach-head"><strong>${title}</strong><small>Serie ${i+1}/${ex.workingSets.length} · ${formatTime(ex.restSeconds)}</small></div>
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
     ${guided?"":`<p class="advice-text">${escapeHtml(s.text)}</p>`}
-    ${Adaptive.briefing(ex,s,index,guided)}
-    ${Companion.brief(ex,index)}${Personal.reminder(ex)}
+    ${Adaptive.briefing(ex,s,index,guided,assessment)}
+    ${Companion.brief(ex,index)}${Personal.reminder(ex)}${Follow.live(ex)}
     ${conditional?.targets?.[i] && untouched(set)?`<p class="small"><b>Si repites ${escapeHtml(equipment)}:</b> ${kgText(conditional.targets[i].weight)} × ${conditional.targets[i].reps}. Confirma el equipo de hoy arriba.</p>`:""}
     ${goal?action:""}
     ${guided?`<details class="quick-why"><summary>¿Por qué esta propuesta?</summary><p>${escapeHtml(s.text)}</p>`:""}
@@ -360,6 +361,7 @@ function renderEvolution() {
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
     ${relativeLoad(records)}
     ${Roadmap.panel(uiStats.id,uiStats.variant)}
+    ${Lab.panel(uiStats.id,uiStats.variant)}
     ${Forecast.panel(uiStats.id,uiStats.variant)}
     ${Mentor.profile(uiStats.id,uiStats.variant,from,today)}
     ${replayPanel(uiStats.id,uiStats.variant,from,today)}

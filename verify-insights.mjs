@@ -29,6 +29,136 @@ export function verifyInsights(api,check,saved) {
   };
   const learn=api.Adaptive, coach84=api.Review;
   const F=api.Forecast, V=api.Interview;
+  const {Lab:L,Follow:U,Monthly:N}=api;
+  check("9.0 · contraste temporal, regularización, empate, umbral y anomalía",()=>{
+    assert.equal(L.model([6,7,8]),null);
+    assert.equal(L.model([3,4,5,6,7,8,9]).best,0);
+    const line=L.model([3,4,5,6,7,8,9,10]);
+    assert.equal(line.best,2);
+    assert.equal(line.errors[2],0);
+    assert.equal(line.value,11);
+    assert.ok(line.errors[3]<line.errors[0]);
+    assert.equal(L.model(Array(30).fill(8)).best,0);
+    assert.equal(L.model(Array(30).fill(8)).n,16);
+    assert.equal(L.model([9,9,9,9,9,9,9,7]).unusual,true);
+  });
+  check("9.0 · descanso medido, S1 igual y separación observada, sin mezclar cargas ni pausas",()=>{
+    const h=series([8,8,8,8,8,8]),ex=h[0].exercises[0];
+    h.forEach((s,i)=>{
+      const [t,u]=s.exercises[0].workingSets;
+      t.completedAt=I.sessionDate(s)+"T09:50:00Z";
+      u.beganAt=I.sessionDate(s)+(i%2?"T09:52:30Z":"T09:53:00Z");
+    });
+    h[0].pausedMs=500;
+    h[1].exercises[0].workingSets[0].reps="9";
+    const snap=JSON.stringify(seed81(h));
+    const days=L.samples(ex,now81);
+    assert.deepEqual(plain(L.contrast(days,"rest",150).map(g=>g.length)),[2,2]);
+    assert.deepEqual(plain(L.contrast(days,"gap",150).map(g=>g.length)),[0,4]);
+    assert.match(L.report(ex,now81),/Medias de S2/);
+    assert.equal(JSON.stringify(api.getState()),snap);
+    h[2].exercises[0].workingSets[1].beganAt=null;
+    assert.doesNotMatch(L.report(ex,now81),/Medias de S2/);
+    h[3].exercises[0].workingSets[0].formGrade="Mejorable";
+    h[4].finishedAt="2026-04-04T10:00:00Z";
+    h[5].finishedAt="2026-04-05T18:00:00Z";
+    assert.equal(L.samples(ex,now81).length,3);
+    seed81();
+  });
+  check("9.0 · consolidación por salto exacto con mínimo de dos intentos por condición",()=>{
+    const h=recent([60,65,60,65,60,60,60,65,60,60,60,65]);
+    const data=seed81(h),ex=h[0].exercises[0];
+    const assessment=()=>L.consolidation(L.samples(ex,now81));
+    assert.match(assessment(),/2\/2.*2\/2/);
+    data.history.at(-1).exercises[0].workingSets.forEach(t=>t.weight="70");
+    assert.match(assessment(),/Faltan/);
+    seed81();
+  });
+  check("9.0 · aciertos solo sobre objetivos evaluables, sin reconstruir la confianza de los antiguos",()=>{
+    const h=series([9,8,9,10,9,9,10]);
+    for (const [i,s] of h.entries()) {
+      s.exercises[0].workingSets[0].coachGoal=i?{...goal,confidence:"alta"}:{...goal};
+    }
+    const first=i=>h[i].exercises[0].workingSets[0];
+    first(3).weight="70";first(4).variant="Máquina";first(5).formFlags=["Con ayuda"];first(6).actualRir="";
+    const q=L.quality(h,exercise.id,"Barra");
+    assert.equal(q.n,3);assert.equal(q.hits,2);
+    assert.deepEqual(plain(q.groups.get("alta")),{n:2,hits:1});
+    assert.match(L.qualityText(q),/alta 1\/2/);
+  });
+  check("9.1 · mantiene la bajada hasta recuperar reps y RIR al mismo peso y equipo, recalcula al corregir",()=>{
+    const h=series([9,7,9,10,9,9]), data=seed81(h), ex=h[0].exercises[0];
+    h[2].exercises[0].workingSets.forEach(t=>t.weight="65");
+    h[3].exercises[0].workingSets.forEach(t=>t.variant="Mancuernas");
+    h[4].exercises[0].workingSets.forEach(t=>t.actualRir="1");
+    h[5].exercises[0].workingSets[0].completed=false;
+    const trace=()=>U.trace(L.samples(ex,now81));
+    assert.equal(trace().open,true);
+    h[5].exercises[0].workingSets[0].completed=true;
+    assert.equal(trace().open,false);
+    data.history.splice(1,1);
+    assert.equal(trace(),undefined);
+    seed81();
+  });
+  check("9.1 · pregunta solo tras subida exigente sin valoración de recuperación, no cambia el ciclo",()=>{
+    const h=series([8]),data=seed81(h);
+    h[0].exercises[0].workingSets[0].coachGoal={...goal,kind:"raise"};
+    const snap=JSON.stringify(data);
+    assert.match(U.briefing(a,now81).question,/subida/);
+    assert.equal(U.briefing(b,now81).question,"");
+    assert.equal(JSON.stringify(data),snap);
+    data.wellness.push({date:today,fatigue:"Media"});
+    assert.equal(U.briefing(a,now81).question,"");
+    seed81();
+  });
+  check("9.1 · seis semanas sin repetir la carga: información histórica sin prioridad, recuperable",()=>{
+    const h=series([9,7]), data=seed81(h), ex=h[0].exercises[0];
+    const points=L.samples(ex,now81), date=points.at(-1).date;
+    assert.ok(!U.trace(points,I.plus(date,42)).dormant);
+    assert.ok(U.trace(points,I.plus(date,43)).dormant);
+    const later=now81+45*86400000;
+    const brief=U.briefing(a,later);
+    assert.match(brief.html,/Sin repetir en condiciones comparables/);
+    assert.doesNotMatch(brief.html,/Revisar:|Pendiente:/);
+    data.history.push(entry(a,0,I.plus(today,44),60,9));
+    assert.equal(U.trace(L.samples(ex,later),I.plus(today,45)).open,false);
+    seed81();
+  });
+  check("9.2 · solo pedir RIR si falta en una serie evaluable con margen prescrito",()=>{
+    const h=[];
+    const asks=()=>N.assess(h,[],today,today,J.summary(h,[],[],today,today)).priorities.some(p=>p.startsWith("Completa el RIR"));
+    assert.equal(asks(),false);
+    h.push(entry(b,4,today,20,12,"Máquina",""));
+    assert.equal(asks(),false);
+    h.push(entry(a,0,today,60,8,"Barra",""));
+    const sets=h[1].exercises[0].workingSets;
+    sets.forEach(t=>t.reps="");
+    assert.equal(asks(),false);
+    sets[0].reps="8";
+    assert.equal(asks(),true);
+    sets[0].actualRir="2";
+    assert.equal(asks(),false);
+  });
+  check("9.2 · periodo equivalente, parciales, RIR, ejecución, prioridades y exportación sin mutar",()=>{
+    const h=series([8,8,9]), data=seed81(h);
+    h[2].exitSurvey={reason:"Tiempo"};
+    const sets=h[2].exercises[0].workingSets;
+    sets[0].coachGoal={...goal,confidence:"media"};
+    sets[1].formGrade="Mejorable";
+    sets[2].completed=false;
+    const snap=JSON.stringify(data);
+    const args=[h,[],"2026-04-01",today,J.summary(h,[],[],"2026-04-01",today)];
+    const m=N.assess(...args);
+    assert.equal(m.days,5);assert.equal(m.previous.sets,6);
+    assert.equal(m.measured,2);assert.equal(m.rir,4);assert.equal(m.limited,1);
+    assert.equal(m.time,1);assert.equal(m.priorities.length,3);
+    assert.match(N.panel(...args),/media 1\/1/);
+    assert.equal(JSON.stringify(data),snap);
+    const round=api.storage.import(api.storage.export(data));
+    assert.deepEqual(plain(round.history),plain(h));
+    assert.equal(V.survey(round.history[2]).reason,"Tiempo");
+    seed81();
+  });
   check("8.5 · valoraciones válidas en V5, sin duplicados ni ejercicios pendientes u omitidos",()=>{
     const s=entry(a,0,today), ex=s.exercises[0];
     s.exitSurvey={difficulty:"Difícil",reserve:"Poca",accuracy:"Altos",hardest:ex.id};

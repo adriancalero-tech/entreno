@@ -132,11 +132,11 @@ const Adaptive=(()=>{
     return [compare(orders,"Series previas en la sesión",""),compare(intervals,"Entre entrenamientos"," días"),
       compare(timings,"Espera marcada antes de empezar"," s")].filter(Boolean).join(" ");
   }
-  function briefing(ex,plan,index,guided) {
+  function briefing(ex,plan,index,guided,assessment) {
     if (!ex.id.startsWith("3p1-")) return "";
     const i=ex.workingSets.findIndex(t=>!t.completed), prior=ex.workingSets[i-1];
     if (i<0) return "";
-    const {level,n,forecast,feedback,other}=confidence(ex,plan);
+    const {level,n,forecast,feedback,other}=assessment||confidence(ex,plan);
     const expected=forecast!=null?"Estimación S"+(i+1)+": ≈"+forecast+" reps"+("repsRight" in ex.workingSets[i]?" por pierna":"")+". No es una meta.":"";
     const seconds=rest(ex,i);
     const recent=prior?.completed && I.dateKey(prior.completedAt)===I.dateKey();

@@ -140,7 +140,7 @@ const Journal=(()=>{
       <small>Completas + parciales (P) · * D opcional</small>
       <p class="small">${r.minutes.length?minutes+" min registrados":"Sin duración registrada"}${r.due?" · Agenda: "+r.met+"/"+r.due+" completas":""}</p>
       <p class="personal small">${escapeHtml(headline)}</p>
-      ${key.startsWith("week")?Interview.balance(history,state.wellness,from,to,r):""}
+      ${key.startsWith("week")?Interview.balance(history,state.wellness,from,to,r):Monthly.panel(history,state.wellness,from,to,r)}
       ${r.gains.length?`<h3>Tus avances</h3><ul>${list(r.gains)}</ul>`:""}
       ${r.concerns.length?`<h3>Para revisar</h3><ul>${list(r.concerns)}</ul>`:""}
       ${other.length?`<details><summary>Otros resultados · ${other.length}</summary><ul>${list(other)}</ul></details>`:""}

@@ -564,7 +564,7 @@ function renderHome() {
     <h2>${active ? (active.pausedAt ? "En pausa · " : "En curso · ") + escapeHtml(active.dayName) : "Siguiente en la secuencia · " + next.letter + " — " + next.name + (next.optional ? " (opcional)" : "")}</h2>
     <p class="muted">${last?"Última sesión: "+escapeHtml(last.dayName)+". ":""}A → B → C · D opcional</p>
     ${active ? "" : planningPanel(next)}${nextAction}</section>
-    ${active?"":Interview.closing(last,true)}
+    ${active?"":Follow.briefing(next).html+Interview.closing(last,true)}
     ${Trainer.panel()}${Direction.panel()}
     ${Personal.reminder()}
     <details class="panel guidance" data-block><summary>Mi bloque de entrenamiento</summary><div data-stage></div></details>
@@ -588,10 +588,11 @@ function renderDay() {
   const { next } = cycleState();
   const following=workoutProgram.days[(workoutProgram.days.indexOf(day)+1)%workoutProgram.days.length];
   const workingCount = day.exercises.reduce((n, ex) => n + prescribedSets(ex).length, 0);
+  const briefing=active?null:Follow.briefing(day);
   main.innerHTML = `<section class="panel"><p class="eyebrow">${day.optional ? "OPCIONAL" : "PRINCIPAL"}</p><h2>${day.letter} — ${day.name}</h2>
     <p>${day.subtitle}</p><p class="muted">${day.exercises.length} ejercicios · ${workingCount} series efectivas</p>
     ${!active ? planningPanel(day) : ""}
-    ${active?"":Interview.preview()}
+    ${active?"":briefing.html+Interview.preview(briefing.question)}
     ${day.exercises.some(ex => ex.thirdSet) ? '<label class="toggle">Tercera serie de sentadilla en nuevas sesiones B<input type="checkbox" data-setting="thirdSquatSet" ' + (state.settings.thirdSquatSet ? "checked" : "") + '></label>' : ""}
     ${active ? `<button class="button full" data-action="resume-session">REANUDAR · ${escapeHtml(active.dayName)}</button>` :
       `${day!==next?`<p class="day-goal">Has elegido ${day.letter} en lugar de ${next.letter}. Al finalizar seguirá ${following.optional?"D (opcional) o A":following.letter}. No se registran días saltados.</p>`:""}

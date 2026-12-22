@@ -12,11 +12,13 @@ const Interview=(()=>{
     reserve:["Energía al terminar",["Poca","Media","Alta"]],
     accuracy:["Pesos sugeridos",["Bajos","Bien","Altos","Sin usar"]]
   };
+  const reason=["¿Por qué terminaste antes?",["Tiempo","Fatiga","Otro"]];
+  const questions=s=>s.finishedAt && sessionResult(s)==="partial"?{...after,reason}:after;
   const worked=s=>s.exercises.filter(ex=>I.done(ex).length);
   function survey(s) {
     const saved=s.exitSurvey, result={};
     if (!saved || !I.count(s)) return result;
-    for (const [k,[,values]] of Object.entries(after)) if (values.includes(saved[k])) result[k]=saved[k];
+    for (const [k,[,values]] of Object.entries(questions(s))) if (values.includes(saved[k])) result[k]=saved[k];
     if (typeof saved.hardest==="string" && worked(s).some(ex=>ex.id===saved.hardest)) result.hardest=saved.hardest;
     return result;
   }
@@ -24,9 +26,9 @@ const Interview=(()=>{
     return Object.entries(fields).map(([k,[title,items,labels=items]])=>`<div role="group" aria-label="${title}">
       <span>${title}</span><div class="pulse-options">${items.map((v,i)=>`<button type="button" data-pulse="${k}" data-answer="${v}" aria-pressed="${values[k]===v}">${labels[i]}</button>`).join("")}</div></div>`).join("");
   }
-  function preview() {
+  function preview(question="") {
     const date=I.dateKey(), w=todayWellness(date)||{};
-    return `<details class="pulse" data-before="${date}"><summary>¿Cómo llegas hoy? · ${Object.keys(before).filter(k=>w[k]).length}/4</summary>
+    return `<details class="pulse" data-before="${date}"><summary>${question||"¿Cómo llegas hoy?"} · ${Object.keys(before).filter(k=>w[k]).length}/4</summary>
       <p class="small muted">Opcional · Se guarda en Recuperación de hoy. Toca otra vez para quitar.</p>
       ${choices(before,w)}<p class="small" role="status">${escapeHtml(I.caution(w,true))}</p></details>`;
   }
@@ -34,14 +36,14 @@ const Interview=(()=>{
     if (!s || !I.count(s) || finished && I.dateKey(s.finishedAt)!==I.dateKey()) return "";
     const values=survey(s);
     return `<details class="pulse${finished?" panel":""}" data-survey="${escapeHtml(s.id)}" data-closed="${finished}">
-      <summary>¿Cómo ha ido${finished?" "+escapeHtml(s.dayName):""}? · ${Object.keys(values).length}/4</summary>
+      <summary>¿Cómo ha ido${finished?" "+escapeHtml(s.dayName):""}? · ${Object.keys(values).length}/${Object.keys(questions(s)).length+1}</summary>
       <p class="small muted">Opcional · Se guarda con la sesión. Toca otra vez para quitar.</p>
-      ${choices(after,values)}
+      ${choices(questions(s),values)}
       <label>¿Qué ejercicio te costó más?<select data-hardest>${opt("","Sin indicar",values.hardest||"")}${worked(s).map(ex=>opt(ex.id,ex.name,values.hardest)).join("")}</select></label>
       <p class="small" role="status"></p></details>`;
   }
   function record(s) {
-    const answers=survey(s), labels=Object.entries(after).filter(([k])=>answers[k]).map(([k,[title]])=>title+": "+answers[k]);
+    const answers=survey(s), labels=Object.entries(questions(s)).filter(([k])=>answers[k]).map(([k,[title]])=>title+": "+answers[k]);
     if (answers.hardest) labels.push("Más difícil: "+worked(s).find(ex=>ex.id===answers.hardest).name);
     return labels.length?`<p class="small personal">${escapeHtml(labels.join(" · "))}</p>`:"";
   }
@@ -58,7 +60,7 @@ const Interview=(()=>{
       if (el.value && worked(s).some(ex=>ex.id===el.value)) values.hardest=el.value;
       else delete values.hardest;
     } else {
-      const fields=pre?before:after, v=el.dataset.answer;
+      const fields=pre?before:questions(s), v=el.dataset.answer;
       if (!Object.hasOwn(fields,k) || !fields[k][1].includes(v)) return;
       if (values[k]===v) delete values[k]; else values[k]=v;
     }
@@ -85,7 +87,7 @@ const Interview=(()=>{
     } else {
       for (const b of box.querySelectorAll("[data-pulse]")) b.setAttribute("aria-pressed",values[b.dataset.pulse]===b.dataset.answer);
       const title=box.querySelector("summary");
-      title.textContent=title.textContent.replace(/\d+\/4$/,Object.keys(values).length+"/4");
+      title.textContent=title.textContent.replace(/\d+\/\d+$/,Object.keys(values).length+"/"+(Object.keys(questions(s)).length+1));
       box.querySelector("[role=status]").textContent="Valoración guardada";
       if (closed) for (const report of main.querySelectorAll(".report[open]")) Journal.update(report);
     }

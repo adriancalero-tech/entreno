@@ -156,7 +156,7 @@ const Equipment=(()=>{
       if (message) warnings.push({set,signature,text:ex.name+" · S"+set.number+" · "+kgText(Number(set.weight))+". "+message});
     }
     if (!warnings.length) return proceed();
-    showModal("¿Es correcto el peso?",warnings.map(w=>w.text).join("\n")+"\nRevisa la coma decimal y la unidad antes de confirmar.",
+    showModal("¿Es correcto el peso?",warnings.map(w=>w.text).join("\n")+"\n¿Has cambiado de máquina? Revisa el equipo, la coma decimal y la unidad antes de confirmar.",
       [{label:"REVISAR"},{label:"CONFIRMAR PESO",action:()=>{
         for (const w of warnings) confirmed.set(w.set,w.signature);
         proceed();

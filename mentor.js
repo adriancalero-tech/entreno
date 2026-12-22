@@ -14,10 +14,10 @@ const Mentor=(()=>{
     typeof g.rir==="string" && typeof g.variant==="string" && I.identified(g.variant) &&
     ["raise","reduce","reps","hold","live"].includes(g.kind) && typeof g.copied==="boolean";
 
-  function goalData(ex,i,plan) {
+  function goalData(ex,i,plan,confidence) {
     const t=plan.targets?.[i];
     if (!t || !I.identified(ex.variant) || !offeredEquipment(ex.id,ex.variant)) return "";
-    const goal={weight:t.weight,reps:t.reps,rir:String(ex.workingSets[i].targetRir),variant:ex.variant,kind:plan.kind,copied:false};
+    const goal={weight:t.weight,reps:t.reps,rir:String(ex.workingSets[i].targetRir),variant:ex.variant,kind:plan.kind,copied:false,confidence};
     return valid(goal)?escapeHtml(JSON.stringify(goal)):"";
   }
   function capture(ex,index,i,t,copied=false) {
