@@ -69,6 +69,21 @@ h3 { margin-bottom: 6px; font-size: 1.05rem; }
 .button:disabled { cursor: not-allowed; opacity: .45; }
 .button.full { width: 100%; }
 .panel { margin-bottom: 14px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.panel.guidance { padding:6px 16px; overflow-wrap:anywhere; }
+.guidance[open] { padding-bottom:16px; }
+.guidance summary { padding:12px 0; min-height:46px; cursor:pointer; font-weight:750; }
+.guidance[open] > summary, [data-trainer] > summary { color:var(--accent); }
+.guidance p { font-size:.9rem; line-height:1.5; margin:8px 0 12px; }
+.guidance h3 { margin-top:18px; }
+.guidance label { margin:8px 0 12px; min-width:0; }
+.guidance input { width:100%; min-width:0; min-height:48px; font-size:16px; border:1px solid var(--border); border-radius:10px; padding:10px; color:var(--text); background:var(--surface-2); }
+.ask-list { display:flex; flex-wrap:wrap; gap:6px; }
+.ask-list button { background:var(--surface-2); color:var(--text); font-size:.84rem; padding:8px 10px; min-height:44px; border:1px solid var(--border); border-radius:14px; }
+.dialogue { max-height:40vh; overflow-y:auto; white-space:pre-line; }
+.dialogue:not(:empty) { margin:14px 0; }
+.dialogue div { padding:10px 12px; border-left:3px solid var(--accent); border-radius:8px; background:var(--surface-2); }
+.dialogue div + div { margin-top:10px; }
+.dialogue p { margin-bottom:0; }
 .session-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
 .session-jump { margin-bottom: 14px; min-height: 48px; font-size: .85rem; overflow-wrap: anywhere; }
 .stat { padding: 12px 8px; border-radius: 14px; background: var(--surface); text-align: center; }

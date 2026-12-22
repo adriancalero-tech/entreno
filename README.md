@@ -69,6 +69,16 @@ La ficha diaria opcional registra energía, fatiga, agujetas, molestia muscular/
 - Por ejercicio **y variante exacta**: carga máxima, mejores repeticiones a la carga de referencia (la más alta de la última exposición del periodo), detalle de series, y volumen registrado = kg anotados × reps. En unilaterales con ambos lados registrados se suman las reps para volumen y se usa el lado de menos reps para rendimiento. No se duplican por defecto los kg de mancuernas. Una sesión parcial puede tener menos volumen sin que haya caído la fuerza.
 - La mejor serie se ordena por carga y después por reps. Los récords históricos se separan del mejor resultado del periodo. La 1RM **estimada** usa Epley, kg × (1 + reps / 30), solo en los básicos bilaterales con barra libre identificada, 2–10 reps y RIR anotado 0–2. No es una medición ni una carga prescrita. No se interpolan puntos ni se inventan pesos, RIR o repeticiones ausentes.
 
+## Entreno 8.0–8.1 · orientación y consultas sin conexión
+
+Se publican juntas en la 8.1, sin API, cuenta adicional ni descarga de modelos. La rutina 3+1, el cálculo de las cargas y el esquema V5 no cambian.
+
+**8.0 · Mi objetivo.** Elige ganar músculo, mejorar fuerza, recomposición o mantenimiento y, si quieres, un grupo prioritario. Se guarda como preferencia opcional en `settings.coachFocus`, sin reemplazar el objetivo de texto. El balance móvil de 30 días separa las series principales realizadas (incluidas las parciales) de las tendencias comparables por equipo. Las medidas y el rendimiento no demuestran cambios de composición corporal.
+
+La orientación para D tiene en cuenta las primeras cuatro semanas, el ciclo, A/B/C completas recientes, la agenda, el esfuerzo y la recuperación. Muestra volumen semanal y cuántas veces faltó margen en A después de D, sin inferir causalidad. No bloquea ni registra nada. En la vista previa, «¿Cuánto tiempo tienes?» propone una selección en el orden de la plantilla. Estima un minuto de preparación por ejercicio, 30 s por aproximación, 45 s por serie (90 s por pierna alternada en total) y los descansos de la plantilla. No altera el entrenamiento que se abre.
+
+**8.1 · Mi entrenador.** En Inicio o durante una sesión, prueba «¿Cómo voy en press inclinado?», «¿Y qué peso uso?», «¿Qué músculos trabajo menos?», «¿Me conviene hacer D?», «¿He ganado fuerza?» o «35 min para la B». El clasificador local compara palabras y fragmentos con ejemplos en español. Las respuestas se calculan con los registros del dispositivo. No es un modelo generativo, no diagnostica ni modifica datos. Puede pedir aclaraciones o no entender una pregunta. El chat dura hasta volver a representar la vista; no se exporta.
+
 ## Entreno 7.7–7.9 · entrenador personal local
 
 Las tres mejoras se entregan juntas en la web 7.9. El entrenamiento 3+1, los descansos, el temporizador y la selección flexible no se reprograman. No se envían sesiones a un servidor ni hay que vincular de nuevo las cargas. La aplicación conserva el esquema V5, las variantes, las copias y las equivalencias seguras anteriores. Los datos nuevos son opcionales; no se rellenan retroactivamente.

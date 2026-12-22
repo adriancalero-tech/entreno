@@ -69,11 +69,11 @@ const context = vm.createContext({
   }
 });
 
-let source = ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+let source = ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","direction.js","trainer.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 source = source.replace(/\nrender\(\);\s*$/, "");
 source += `
 globalThis.api = {
-  Journal,Debrief,Mentor,Readiness,Equipment,priorWeight,
+  Direction,Trainer,Journal,Debrief,Mentor,Readiness,Equipment,priorWeight,
   referenceHistory,uncertainReferences,linkOptions,groupLinks,recentEquipment,weeklyReport,weeklyWeights,plates,changeArchive,checkedSettings,resetCurrent,archivePanel,
   workoutProgram: legacyProgram, currentProgram: workoutProgram, Insights, defaults, storage, normalizeSession, createSession, progression,
   completedSetCount, totalSetCount, programWarmups, renderHistoryExercise, renderExercise, suggestedWarmupWeight,

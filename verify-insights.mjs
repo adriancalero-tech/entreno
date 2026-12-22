@@ -20,6 +20,150 @@ export function verifyInsights(api,check,saved) {
   const review=(s,h=[],w=[])=>D.evaluate(s,h,w);
   const M=api.Mentor,R=api.Readiness;
   const goal={kind:"reps",weight:60,reps:9,rir:"2",variant:"Barra",copied:true};
+  const guide=api.Direction, now81=Date.parse(today+"T14:00:00Z");
+  const ask=(q,prior)=>api.Trainer.answer(q,prior,now81);
+  const seed81=(history=[])=>{
+    const data={...api.defaults(),history};
+    api.setState(data);
+    return data;
+  };
+  check("8.0 · prioridades, medidas y objetivo libre no se pisan al exportar/importar V5",()=>{
+    const data=seed81([entry(a,0,"2026-03-26")]);
+    Object.assign(data.settings,{personalGoal:"Mi objetivo",coachFocus:{goal:"balance",group:"pectorales"},
+      measurements:[{date:"2026-03-10",kg:75},{date:"2026-04-04",kg:74}]});
+    assert.match(guide.report(now81).note,/pectorales · 3 series.*75 → 74/);
+    assert.deepEqual(plain(api.storage.import(api.storage.export(data))),plain(data));
+    assert.deepEqual(plain(guide.focus({goal:"__proto__",group:"<img>"})),{goal:"",group:""});
+  });
+  check("8.0 · periodo móvil de 30 días: parcial sí, omitido, futuro y anterior no",()=>{
+    const partial=entry(a,0,I.plus(today,-29));
+    partial.exercises[0].workingSets[0].completed=false;
+    const skip=entry(a,0,today);skip.exercises[0].status="skipped";
+    const data=seed81([partial,skip,entry(a,0,I.plus(today,-30)),entry(a,0,I.plus(today,1))]);
+    const before=JSON.stringify(data), r=guide.report(now81);
+    assert.equal(r.stats.sets,2);assert.equal(r.stats.sessions,1);assert.equal(r.stats.partial,1);
+    assert.equal(r.gains.length,0);assert.equal(r.volumes.at(-1).sets,2);
+    assert.equal(JSON.stringify(data),before);
+  });
+  check("8.0 · el tiempo respeta orden, tercera serie, descansos y transiciones",()=>{
+    const data=seed81(), savedProgram=JSON.stringify(api.currentProgram);
+    assert.equal(guide.estimate([a.exercises[0]]),Math.ceil((60+4*30+60+90+90+150+135+300)/60));
+    const prior=guide.estimate(b.exercises);data.settings.thirdSquatSet=true;
+    assert.ok(guide.estimate(b.exercises)>=prior+3);
+    for(const day of [a,b,c,d]) for (const n of [1,15,30,35,60,120]) {
+      const {chosen,pending}=guide.budget(day,n,{goal:"strength",group:"hombros"});
+      assert.ok(guide.estimate(chosen)<=n);
+      assert.deepEqual(plain(chosen),plain(day.exercises.filter(x=>!pending.includes(x))));
+      if (n===120) assert.equal(pending.length,0);
+      if (n===1) assert.equal(chosen.length,0);
+    }
+    assert.ok(guide.budget(a,15,{group:"hombros"}).chosen.includes(a.exercises[4]));
+    assert.equal(JSON.stringify(api.currentProgram),savedProgram);
+    data.settings.thirdSquatSet=false;
+  });
+  function fullDay(day,ago) {
+    const s=entry(day,0,I.plus(today,-ago),60,8,"Equipo 5","3");
+    for (const ex of s.exercises) for (const t of ex.workingSets) {
+      Object.assign(t,{completed:true,weight:"60",reps:"10",actualRir:"3",variant:"Equipo 5",completedAt:s.finishedAt});
+      if ("repsRight" in t)t.repsRight="10";
+    }
+    return s;
+  }
+  check("8.0 · D opcional: adaptación, secuencia, agenda, ABC completas y recuperación",()=>{
+    seed81();assert.match(guide.optional(now81).advice,/Primeras 4/);
+    const data=seed81([fullDay(c,3),fullDay(b,6),fullDay(a,9),fullDay(a,45)]);
+    assert.match(guide.optional(now81).advice,/Valórala solo/);
+    data.plans=[{date:I.plus(today,1),dayId:a.id}];
+    assert.match(guide.optional(now81).advice,/A está prevista/);
+    data.plans=[];data.wellness=[{date:today,fatigue:"Alta"}];
+    assert.match(guide.optional(now81).advice,/recuperación registrada/);
+    data.wellness=[];data.history[1].exercises[0].workingSets[0].completed=false;
+    assert.match(guide.optional(now81).advice,/última D: B/);
+    data.history[0]=fullDay(c,1);assert.match(guide.optional(now81).advice,/Menos de 48 h/);
+    data.settings.optionalSkippedAfter=data.history[0].id;
+    assert.match(guide.optional(now81).advice,/no es la siguiente/);
+  });
+  check("8.0–8.1 · la secuencia es la de Inicio aunque una sesión antigua esté vacía",()=>{
+    const empty=api.createSession(c);empty.startedAt="2026-04-04T10:00:00Z";empty.finishedAt="2026-04-04T11:00:00Z";
+    const data=seed81([empty,fullDay(a,8)]);
+    assert.equal(api.cycleState().next,d);
+    assert.doesNotMatch(guide.optional(now81).advice,/no es la siguiente/);
+    assert.match(ask("¿Qué toca hoy?").message,/Dejaría D/);
+    assert.match(ask("Tengo 35 min").message,/D · 35/);
+    data.settings.optionalSkippedAfter=empty.id;
+    assert.equal(api.cycleState().next,a);
+    assert.match(ask("¿Qué toca hoy?").message,/A · Torso/);
+    assert.equal(guide.report(now81).stats.sessions,1);
+    assert.notEqual(ask("Qué peso uso con 10 m").intent,"time");
+  });
+  check("8.0 · D → A cuenta RIR observado sin atribuir causalidad ni crear sesiones",()=>{
+    const data=seed81([entry(a,0,today,60,8,"Barra","0"),fullDay(d,4),fullDay(a,10),fullDay(d,13)]);
+    const before=JSON.stringify(data);
+    assert.match(guide.optional(now81).detail,/1 de 2 sesiones A.*No indica la causa/);
+    assert.equal(JSON.stringify(data),before);
+  });
+  check("8.1 · reconoce preguntas y pide contexto en lugar de inventar kilos",()=>{
+    seed81();
+    const cases={
+      "¿Por qué no estoy progresando en press inclinado?":"progress","¿Estoy entrenando demasiado cerca del fallo?":"effort",
+      "¿Qué músculos estoy trabajando menos?":"volume","¿Me conviene entrenar hoy o descansar?":"today",
+      "¿Cómo ha evolucionado mi fuerza desde que empecé?":"strength","¿Por qué me recomiendas mantener este peso?":"load",
+      "¿Qué puedo mejorar del entrenamiento que acabo de terminar?":"last","¿Estoy aprovechando bien la cuarta sesión?":"optional",
+      "¿Qué ejercicio lleva más tiempo estancado?":"plateau","¿Cómo me ha ido el último entrenamiento?":"last",
+      "¿Qué tiempo hace hoy?":"","Tengo 35 minutos para la B":"time","balance de 30 días":"report"
+    };
+    for(const [q,kind] of Object.entries(cases)) assert.equal(ask(q).intent,kind,q);
+    assert.match(ask("Tengo 35 minutos para la B").message,/B · 35 min/);
+    const load=ask("¿Qué peso uso?");assert.match(load.message,/ejercicio/);
+    assert.doesNotMatch(ask("Press inclinado",load).message,/\d+ kg/);
+    assert.match(ask("Me duele el hombro ¿qué peso uso?").message,/síntomas/);
+    assert.match(ask("¿peso en press plano y en press inclinado?").message,/un solo ejercicio/);
+  });
+  check("8.1 · equipo explícito, aclaración y seguimiento, sin mezclar máquinas ni barra en plano",()=>{
+    const data=seed81([entry(a,0,"2026-03-30",60,8,"Máquina 10"),entry(a,0,"2026-03-27",40,8,"Máquina 1"),
+      entry(a,2,"2026-03-25",90,8,"Barra")]);
+    const raw=JSON.stringify(data), q=ask("¿Cómo voy en press inclinado?");
+    assert.match(q.message,/¿Qué equipo/);
+    const other=ask("Máquina 1",q);assert.match(other.message,/40 kg/);
+    assert.doesNotMatch(ask("¿Y qué peso uso?",other).message,/60 kg/);
+    assert.match(ask("¿Y con máquina 10?",other).message,/60 kg/);
+    assert.match(ask("¿Y con máquina?",other).message,/¿Qué equipo/);
+    assert.match(ask("¿Por qué me recomiendas mantener este peso?",other).message,/Máquina 1 · A/);
+    assert.doesNotMatch(ask("máquina 11",other).message,/\d+ kg/);
+    for (const q of ["qué peso uso en bíceps","qué peso uso en fondos","qué peso uso en jalón unilateral",
+      "con qué peso hago la sentadilla hack","peso para pecho","qué peso uso en una máquina 99"]) {
+      assert.doesNotMatch(ask(q,other).message,/\d+ kg/,q);
+    }
+    assert.match(ask("tengo 30 minutos para C").message,/C · 30 min/);
+    assert.equal(ask("qué ejercicios hago hoy",other).intent,"today");
+    assert.doesNotMatch(ask("¿Y en press plano?",other).message,/\d+ kg/);
+    assert.match(ask("¿Subo carga en press plano con barra?").message,/solo máquina/);
+    assert.equal(JSON.stringify(data),raw);
+  });
+  check("8.1 · estancamiento, fuerza y esfuerzo: equipo, RIR y series reales",()=>{
+    const data=seed81(series([8,8,8,8,8]));
+    assert.match(ask("¿Qué ejercicio lleva más tiempo estancado?").message,/5 entrenamientos durante 12 días/);
+    const old=entry(a,0,"2025-11-04",50,8,"Barra","2");
+    data.history.push(old,entry(a,0,"2025-10-04",20,8,"Barra","1"));
+    assert.match(ask("¿He ganado fuerza?").message,/50 kg.*60 kg/);
+    const ex=data.history[4].exercises[0];ex.workingSets[0].actualRir="0";
+    ex.workingSets[1].actualRir="";ex.workingSets[2].completed=false;
+    assert.match(ask("¿Cómo voy de RIR?").message,/1 de 13 series.*1 por debajo/);
+    assert.match(ask("¿Qué ejercicio lleva más tiempo estancado?").message,/No detecto/);
+    // Sin RIR la serie cuenta como realizada, pero no se infiere su esfuerzo.
+    assert.match(ask("Mi última sesión").message,/2 series/);
+  });
+  check("8.1 · la propuesta coincide con la serie activa, sin escribir en la sesión ni en el timer",()=>{
+    const data=seed81(series([8,8,8]));
+    const active=api.createSession(a);data.activeSession=active;
+    const ex=active.exercises[0];ex.variant="Barra";
+    Object.assign(ex.workingSets[0],{weight:"60",reps:"9",actualRir:"2",variant:"Barra",completed:true,completedAt:new Date(now81-60000).toISOString()});
+    const before=JSON.stringify(data), next=api.progression(ex,now81,true).targets[1];
+    const answer=ask("¿Qué peso uso?").message;
+    assert.ok(answer.includes("S2: "+String(next.weight).replace(".",",")+" kg × "+next.reps),answer);
+    assert.equal(JSON.stringify(data),before);
+    seed81();
+  });
   const trial=(date,weight=60,reps=8,rir="2")=>{
     const session=entry(a,0,date,weight,reps,"Barra",rir);
     session.exercises[0].workingSets[0].coachGoal={...goal};

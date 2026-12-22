@@ -9,19 +9,19 @@ const entry = process.env.PLAYWRIGHT_ENTRY;
 const { chromium } = await import(entry ? pathToFileURL(entry).href : "playwright-core");
 const files = new Map([["/", ["index.html","text/html"]], ["/app.js", ["app.js","text/javascript"]], ["/styles.css", ["styles.css","text/css"]]]);
 files.set("/index.html",files.get("/"));
-for (const file of ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","equipment.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
+for (const file of ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","direction.js","trainer.js","equipment.js","views.js","progress.js","album.js","sw.js"]) files.set("/"+file,[file,"text/javascript"]);
 files.set("/manifest.webmanifest",["manifest.webmanifest","application/manifest+json"]);
 for (const icon of ["icon-192","icon-512","maskable-192","maskable-512","apple-touch-icon"]) files.set(`/icons/${icon}.png`,[`icons/${icon}.png`,"image/png"]);
-let revision="7.9", previousRelease=false;
+let revision="8.1", previousRelease=false;
 const server = createServer(async (req, res) => {
   if(req.url==="/probe"){res.writeHead(200,{"Content-Type":"text/html"});res.end("probe");return;}
   const file = req.url.startsWith("/entreno/") && files.get(req.url.split("?")[0].slice(8));
   if (!file) { res.writeHead(req.url === "/favicon.ico" ? 204 : 404); res.end(); return; }
   try {
     let bytes = previousRelease && !["manifest.webmanifest"].includes(file[0]) && !file[0].startsWith("icons/")
-      ?execFileSync("git",["show","20461c5:"+file[0]],{maxBuffer:2_000_000})
+      ?execFileSync("git",["show","704bee1:"+file[0]],{maxBuffer:2_000_000})
       :await readFile(new URL(file[0], import.meta.url));
-    if(revision!=="7.9" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("7.9",revision);
+    if(revision!=="8.1" && ["index.html","sw.js"].includes(file[0]))bytes=bytes.toString().replaceAll("8.1",revision);
     res.writeHead(200, {"Content-Type":file[1]+"; charset=utf-8"}); res.end(bytes);
   } catch { res.writeHead(500); res.end(); }
 });
@@ -362,7 +362,7 @@ async function flexibleScenario(browser,width,height){
     await fit();
     if(width===390)await albumAndUpdate(page,context,press);
     assert.deepEqual(errors,[]);
-  } finally {revision="7.9";await context.close();}
+  } finally {revision="8.1";await context.close();}
 }
 
 async function albumAndUpdate(page,context,press) {
@@ -405,28 +405,28 @@ async function albumAndUpdate(page,context,press) {
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history),legacy.history);
   await page.evaluate(raw=>localStorage.setItem("entreno.data",raw),old);
   await page.reload();
-  revision="8.0";
+  revision="8.2";
   await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
   await page.evaluate(async()=>{
     const r=await navigator.serviceWorker.ready;
     for(let i=0;i<100 && !r.waiting;i++) await new Promise(resolve=>setTimeout(resolve,100));
     if(!r.waiting)throw Error("La actualización no quedó en espera");
   });
-  assert.match(await page.locator("script").first().getAttribute("src"),/7.9/);
+  assert.match(await page.locator("script").first().getAttribute("src"),/8.1/);
   await page.close();
   const waitPage=await context.newPage();
   await waitPage.goto(new URL("/probe",origin).href);
   await waitPage.evaluate(async()=>{
     const reg=await navigator.serviceWorker.getRegistration("/entreno/");
     for(let i=0;i<100;i++) {
-      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-7.9")) && await caches.has("entreno-3p1-static-8.0"))return;
+      if(reg.active?.state==="activated" && !reg.waiting && !(await caches.has("entreno-3p1-static-8.1")) && await caches.has("entreno-3p1-static-8.2"))return;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     throw Error("No hubo relevo de caché: "+await caches.keys());
   });
   const response=await waitPage.goto(origin);
   assert.ok(response.fromServiceWorker());
-  assert.match(await waitPage.locator("script").first().getAttribute("src"),/8.0/);
+  assert.match(await waitPage.locator("script").first().getAttribute("src"),/8.2/);
   assert.equal(await waitPage.evaluate(()=>localStorage.getItem("entreno.data")),old);
 }
 
@@ -517,7 +517,7 @@ async function pwaScenario(browser,width,height) {
     await page.waitForFunction(()=>navigator.serviceWorker.controller);
     const assets=await page.evaluate(async()=>{
       const manifest=await (await fetch("./manifest.webmanifest")).json();
-      const cache=await caches.open("entreno-3p1-static-7.9");
+      const cache=await caches.open("entreno-3p1-static-8.1");
       return {display:manifest.display,scope:manifest.scope,cached:await Promise.all(["manifest.webmanifest",...manifest.icons.map(i=>i.src),"icons/apple-touch-icon.png"].map(async f=>!!await cache.match(new URL(f,location.href))))};
     });
     assert.equal(assets.display,"standalone");assert.equal(assets.scope,"./");assert.ok(assets.cached.every(Boolean));
@@ -687,6 +687,26 @@ async function journalScenario(browser,width,height) {
       const raw=JSON.stringify(data);localStorage.setItem("entreno.data",raw);return JSON.parse(raw);
     });
     await page.reload();await context.setOffline(true);
+    const trainer=page.locator("[data-trainer]");
+    await click(trainer.locator("summary"));
+    const input=trainer.locator("input"), log=trainer.locator(".dialogue");
+    await input.fill("¿Por qué no estoy progresando en press inclinado?");
+    await input.press("Enter");
+    assert.match(await log.innerText(),/Descenso repetido.*30 → 27 → 24 reps/);
+    await click(trainer.getByText("¿Qué peso uso?",{exact:true}));
+    assert.match(await log.locator("p").last().innerText(),/Máquina 10.*65 kg/);
+    await view(".dialogue","preguntar");
+    await input.fill('<img src=x onerror=alert(1)>');
+    await press("Preguntar");
+    assert.equal(await log.locator("img").count(),0);
+    await press("Limpiar");
+    assert.equal(await log.innerText(),"");
+    await click(trainer.locator("summary"));
+    await click(page.locator("[data-direction] > summary"));
+    await page.locator("[data-balance]").getByText("Progresos",{exact:true}).waitFor();
+    assert.match(await page.locator("[data-balance]").innerText(),/5 sesiones · 40 series/);
+    await view("[data-direction] select","direccion");
+    await click(page.locator("[data-direction] > summary"));
     assert.match(await page.locator(".recovery-flag").innerText(),/2 ejercicios.*descarga/);
     const home=page.locator('[data-review="home"]');
     assert.match(await home.innerText(),/30 → 27 → 24 reps a 65 kg/);
@@ -718,11 +738,25 @@ async function journalScenario(browser,width,height) {
     await press("Guardar recuperación");
     assert.match(await page.locator(".readiness").innerText(),/Dispones de 35 min/);
     assert.equal((await read()).wellness.at(-1).sleep,"Regular");
+    await click(page.locator("[data-direction] > summary"));
+    await page.locator("[data-focus=goal]").selectOption("strength");
+    await page.locator("[data-focus=group]").selectOption("hombros");
+    await page.reload();
+    assert.deepEqual((await read()).settings.coachFocus,{goal:"strength",group:"hombros"});
+    assert.deepEqual((await read()).history,seed.history);
+    assert.equal(await trainer.locator(".dialogue > div").count(),0);
     await press("Evolución");await click(page.locator(".album > summary"));
     const jpg=await page.evaluate(()=>document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]);
     await page.locator("[data-photo]").setInputFiles({name:"machine.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpg,"base64")});
     await page.locator(".photos img").waitFor();
-    await press("Entreno");await click(page.locator('.day-card[data-day="3p1-a"]'));await press("COMENZAR ENTRENAMIENTO");
+    await press("Entreno");await click(page.locator('.day-card[data-day="3p1-a"]'));
+    await click(page.locator("[data-time-day] summary"));
+    assert.match(await page.locator("[data-duration]").innerText(),/35 min.*Elevaciones laterales.*Si queda/);
+    await view("[data-duration]","tiempo");
+    await page.locator("[data-minutes]").selectOption("120");
+    assert.match(await page.locator("[data-duration]").innerText(),/plantilla completa/);
+    await press("COMENZAR ENTRENAMIENTO");
+    assert.equal((await read()).activeSession.exercises.length,7);
     const card=page.locator(".exercise-card").first(),set=card.locator(".set-card").first();
     await click(card.locator('[data-action="pick-equipment"][data-equipment="Máquina 10"]'));
     await click(card.locator(".coach .coach-step summary"));
@@ -815,7 +849,7 @@ async function journalScenario(browser,width,height) {
   } finally {await context.close();}
 }
 
-// Migración real de interfaz: servimos los archivos del commit publicado 7.6,
+// Migración real de interfaz: servimos los archivos del commit publicado 7.9,
 // no solo un número de versión cambiado. Mismo origen, datos sintéticos.
 async function releaseUpgradeScenario(browser) {
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -825,7 +859,7 @@ async function releaseUpgradeScenario(browser) {
     const press=label=>page.getByRole("button",{name:label,exact:true}).click();
     const raw=()=>page.evaluate(()=>localStorage.getItem("entreno.data"));
     await page.goto(origin);await page.waitForFunction(()=>navigator.serviceWorker.controller);
-    assert.match(await page.locator("script").first().getAttribute("src"),/7\.6/);
+    assert.match(await page.locator("script").first().getAttribute("src"),/7\.9/);
     await press("VER ENTRENAMIENTO A");await press("COMENZAR ENTRENAMIENTO");
     const set=page.locator(".set-card").first();
     await set.locator('[data-field=weight]').fill("42.5");
@@ -843,27 +877,27 @@ async function releaseUpgradeScenario(browser) {
     await page.evaluate(async()=>{
       const r=await navigator.serviceWorker.ready;
       for(let i=0;i<100&&!r.waiting;i++)await new Promise(resolve=>setTimeout(resolve,100));
-      if(!r.waiting)throw Error("Falta worker 7.9");
+      if(!r.waiting)throw Error("Falta worker 8.1");
     });
     await page.close();
     const next=await context.newPage();await next.goto(new URL("/probe",origin).href);
     await next.evaluate(async()=>{
       const reg=await navigator.serviceWorker.getRegistration("/entreno/");
       for(let i=0;i<100;i++){
-        if(reg.active?.state==="activated"&&!reg.waiting&&!(await caches.has("entreno-3p1-static-7.6"))&&await caches.has("entreno-3p1-static-7.9"))return;
+        if(reg.active?.state==="activated"&&!reg.waiting&&!(await caches.has("entreno-3p1-static-7.9"))&&await caches.has("entreno-3p1-static-8.1"))return;
         await new Promise(resolve=>setTimeout(resolve,100));
       }
-      throw Error("Falta relevo 7.9");
+      throw Error("Falta relevo 8.1");
     });
     await context.setOffline(true);
     assert.ok((await next.goto(origin)).fromServiceWorker());
-    assert.match(await next.locator("script").first().getAttribute("src"),/7\.9/);
+    assert.match(await next.locator("script").first().getAttribute("src"),/8\.1/);
     assert.equal(await next.evaluate(()=>localStorage.getItem("entreno.data")),saved);
     assert.equal(await next.evaluate(k=>localStorage.getItem(k),key),saved);
     await next.getByRole("button",{name:"REANUDAR SESIÓN",exact:true}).click();
     assert.equal(await next.locator(".set-card").first().locator('[data-field=weight]').inputValue(),"70");
     assert.equal(await next.evaluate(()=>JSON.parse(localStorage.getItem("entreno.data")).history[0].exercises[0].workingSets[0].weight),"42.5");
-    console.log("✓ Actualización real 7.6 → 7.9, historial, copia y sesión pausada intactos sin red");
+    console.log("✓ Actualización real 7.9 → 8.1, historial, copia y sesión pausada intactos sin red");
   } finally {previousRelease=false;await context.close();}
 }
 
