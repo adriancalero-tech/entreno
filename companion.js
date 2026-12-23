@@ -138,15 +138,16 @@ const Companion=(()=>{
   }
   function announce(manual=false) {
     if (!state.settings.localVoice || route!=="session" || !state.activeSession || state.activeSession.pausedAt) return;
-    const message=instruction(state.activeSession);
+    const message=!manual && Live.mode()==="alerts"?"":instruction(state.activeSession);
     if (!speak((manual?"":"Descanso terminado. ")+message) && manual)
       notify(message?"No hay voz local en español disponible.":"Sin serie pendiente de la rutina actual.");
   }
 
   function settings() {
     return `<section class="panel"><label class="toggle"><span><strong>Guía por voz</strong>
-      <small class="muted">Solo voz local en español. Al acabar el descanso, con la sesión visible. Sin micrófono.</small></span>
+      <small class="muted">Desactivada: silencio. Solo voz local en español con la app visible. Sin micrófono.</small></span>
       <input type="checkbox" data-voice ${state.settings.localVoice?"checked":""}></label>
+      ${Live.options()}
       <button class="button secondary full" data-action="voice-test">Probar voz local</button></section>`;
   }
   function toggle(el) {
@@ -159,5 +160,5 @@ const Companion=(()=>{
     if (!speak("Guía de entrenamiento activada.")) notify("Sin voz local en español disponible. Se mantienen los avisos visuales.");
   }
   document.addEventListener("visibilitychange",()=>{if(document.hidden) stop();});
-  return {loss,adapt,assess,brief,extend,clearOffer,instruction,announce,settings,toggle,test,stop};
+  return {loss,adapt,assess,brief,extend,clearOffer,instruction,announce,settings,toggle,test,stop,speak};
 })();

@@ -115,13 +115,14 @@ function suggestionCard(ex,index) {
     ? `<button class="button full" data-action="accept-load" data-weight="${goal.weight}" data-exercise="${index}" data-set="${i}" data-equipment="${escapeHtml(ex.variant)}">Usar ${kgText(goal.weight)} en S${i+1}</button>`
     : `<button class="button full secondary" disabled>S${i+1} en edición</button>`;
   const trend=s.delta==null?"":` · ${s.delta>0?"+":""}${s.delta} reps totales a igual carga`;
-  const targets=goal?s.targets.map((t,j)=>ex.workingSets[j].completed?"":`<span class="goal-set ${i===j?"next":""}">S${j+1} · ${kgText(t.weight)} × ${t.reps}</span>`).join(""):"";
+  const targets=goal?s.targets.map((t,j)=>ex.workingSets[j].completed || guided && i!==j?"":`<span class="goal-set ${i===j?"next":""}">S${j+1} · ${kgText(t.weight)} × ${t.reps}</span>`).join(""):"";
   const completed=Insights.done(ex);
   const previous=goal && latestExercise(ex,true);
   const line=series=>series.map(t=>t.completed?kgText(t.weight)+" × "+repText(t):"–").join("  /  ");
   const assessment=Adaptive.confidence(ex,s);
   return `<div class="progress-note coach ${goal && s.kind!=="reduce"?"available":""}" data-criteria="${s.kind}" data-position="${i}" data-proposal="${Mentor.goalData(ex,i,s,assessment.level)}">
-    <div class="coach-head"><strong>${title}</strong><small>Serie ${i+1}/${ex.workingSets.length} · ${formatTime(ex.restSeconds)}</small></div>
+    <div class="coach-head" ${guided?"data-focus98":""}><strong>${title}</strong><small>Serie ${i+1}/${ex.workingSets.length} · ${formatTime(ex.restSeconds)}</small></div>
+    ${guided && i>0?Live.previous(ex,i-1):""}
     ${goal?`<div class="goal-sets">${targets}</div><small>Objetivo · ${"repsRight" in set?"por pierna · ":""}RIR ${escapeHtml(set.targetRir)} · ${escapeHtml(ex.variant)}</small>`:""}
     ${guided?"":`<p class="advice-text">${escapeHtml(s.text)}</p>`}
     ${Adaptive.briefing(ex,s,index,guided,assessment)}
@@ -353,7 +354,7 @@ function renderEvolution() {
     <details><summary>Ver recuentos y grupos musculares</summary><p class="small">${points.map(p=>fmtDay(p.date,{day:"numeric",month:"short",year:"numeric"})+": "+p.value).join(" · ")}</p>
     ${[...stats.muscles].sort((a,b)=>b[1]-a[1]).map(([m,n])=>`<div class="row small"><span>${escapeHtml(m)}</span><strong>${n} series</strong></div>`).join("")||"Sin series registradas."}
     <p class="small muted">Una efectiva cuenta una vez, en su grupo principal. Sentadilla y búlgaras: cuádriceps; peso muerto y curl femoral: cadena posterior. Sin atribución segura: sin clasificar.</p></details></section>
-    ${Patterns.general()}
+    ${Patterns.general()}${Audit.panel()}
     <section class="panel"><p class="eyebrow">MISMA VARIANTE · MISMO EQUIPO</p><h2>Por ejercicio</h2><div class="feature-fields">
     <label>Ejercicio<select data-feature="exercise">${[...catalog].map(([id,name])=>opt(id,name+(id.startsWith("3p1-")?"":" · rutina anterior"),uiStats.id)).join("")}</select></label>
     <label>Variante exacta<select data-feature="variant">${variants.size?[...variants].map(([id,v])=>opt(id,v,uiStats.variant)).join(""):opt("","Sin variante identificada","")}</select></label></div>
@@ -362,7 +363,7 @@ function renderEvolution() {
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
     ${relativeLoad(records)}
     ${Roadmap.panel(uiStats.id,uiStats.variant)}
-    ${Patterns.panel(uiStats.id,uiStats.variant)}
+    ${Patterns.panel(uiStats.id,uiStats.variant)}${Audit.panel(true)}
     ${Lab.panel(uiStats.id,uiStats.variant)}
     ${Forecast.panel(uiStats.id,uiStats.variant)}
     ${Mentor.profile(uiStats.id,uiStats.variant,from,today)}

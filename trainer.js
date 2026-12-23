@@ -195,14 +195,19 @@ const Trainer=(()=>{
     const labels=id?references(data,id).map(x=>x.label).sort((a,b)=>b.length-a.length):[];
     const exact=labels.find(label=>normalize(label) && (" "+withoutExercise+" ").includes(" "+normalize(label)+" "));
     const equip=withoutExercise.match(/\b(?:maquina|polea|barra|mancuernas?|multipower|smith)(?: \d+)?\b/)?.[0];
-    const rest=withoutExercise.replace(exact?normalize(exact):equip||"","").trim();
-    let intent=minutes?"time":classify(rest);
+    const rest=withoutExercise.replace(exact?normalize(exact):equip||"","").trim().replace(/ +/g," ");
+    const analyses=["decisions","sleep","same","extra"];
+    let intent=minutes?"time":CoachDialog.intent(rest)||classify(rest);
     if (/\bque ejercicios? (?:hago|toca|tocan|entreno) hoy\b/.test(text)) intent="today";
     if (/^(?:y )?(?:la )?d(?: o descanso)?$/.test(text)) intent="optional";
     if (intent==="time" && !minutes && !/\b(minutos?|min|poco tiempo|priorizo)\b/.test(text)) return reply(help);
     if (/^(?:y )?por que$/.test(text) && context.id) intent=context.intent;
     if ((entity.id || exact || equip) && rest.split(" ").every(w=>["","y","en","el","la","con","para","de","del"].includes(w)))
-      intent=["load","strength","plateau","effort"].includes(context.intent)?context.intent:"progress";
+      intent=["load","strength","plateau","effort","raise",...analyses].includes(context.intent)?context.intent:"progress";
+    if (intent==="watch") return reply(CoachDialog.watch(day,data,today),intent);
+    if (intent==="muscle") return reply(CoachDialog.answer(intent,now,data),intent);
+    if (analyses.includes(intent) && intent!=="extra" && !entity.id && !equip && !exact && !(context.id && /^y /.test(text)))
+      return reply(CoachDialog.answer(intent,now,data),intent);
     if (intent==="progress" && !id) intent="report";
     if (intent==="time") {
       const n=Number(minutes?.[1]||todayWellness(today)?.available);
@@ -237,10 +242,10 @@ const Trainer=(()=>{
       const recent=data.filter(s=>I.sessionDate(s)>=I.plus(today,-29));
       return reply(effort(recent,entity.id),intent,entity.id);
     }
-    if (!["progress","load","strength","plateau"].includes(intent)) return reply(help);
+    if (!["progress","load","strength","plateau","raise",...analyses].includes(intent)) return reply(help);
     // Un nombre no reconocido no debe heredar el ejercicio anterior ni el activo.
     if (intent==="load" && !clearLoadRequest(rest)) return reply("No identifico con seguridad el ejercicio y la variante. Pregunta por un solo ejercicio con el nombre de la rutina.","load");
-    const followUp=intent==="load" || intent==="progress" || exact || equip || /^y /.test(text);
+    const followUp=["load","raise","progress","extra"].includes(intent) || exact || equip || /^y /.test(text);
     const target=entity.id || (followUp && !/desde que empece|que ejercicio/.test(text)?id:"");
     if (target==="3p1-plano" && /barra|multipower|smith/.test(text)) return reply("Press plano: solo máquina identificada o mancuernas. No mezclo el historial con barra.");
     let equipment=exact || (target && target===context.id?context.equipment:"");
@@ -254,18 +259,31 @@ const Trainer=(()=>{
       return reply(intent==="strength"?strength(data,refs):plateau(data,refs,today),intent,target,equipment);
     }
     if (!target || !target.startsWith("3p1-")) return reply("¿En qué ejercicio? Por ejemplo, «press inclinado».",intent);
-    const advice=exerciseAdvice(intent,target,selected,data,equipment,now);
+    if (analyses.includes(intent)) {
+      if (!equipment && labels.length>1) return reply("¿Qué equipo? "+labels.slice(0,5).join(" / "),intent,target);
+      equipment ||= labels[0];
+      if (!equipment) return reply("No encuentro un equipo identificado para este ejercicio.",intent,target);
+      const name=references(data,target).find(x=>x.label===equipment)?.name;
+      return reply(name+" · "+equipment+". "+CoachDialog.answer(intent,now,data,target,equipment),intent,target,equipment);
+    }
+    const activeLabel=state.activeSession?.exercises.find(x=>x.id===target)?.variant;
+    if (!equipment && I.identified(activeLabel) && offeredEquipment(target,activeLabel)) equipment=activeLabel;
+    if (!equipment && labels.length===1) equipment=labels[0];
+    const advice=exerciseAdvice(intent==="raise"?"load":intent,target,selected,data,equipment,now);
+    if (intent==="raise") return reply(advice+" No puedo fijar una fecha. Importan el rango de todas las series, el RIR y tu recuperación.",intent,target,equipment);
     const note=intent==="progress" && !advice.includes("¿Qué equipo")?
       Review.barriers(data,today,target).find(x=>advice.startsWith(x.name+" · "))?.action:"";
     return reply(advice+(note?" "+note:""),intent,target,equipment);
   }
 
-  const prompts=["¿Qué toca hoy?","¿Me conviene hacer D?","¿Cómo voy de RIR?","¿Qué peso uso?","Mi última sesión","¿He ganado fuerza?"];
+  const prompts=["¿Qué toca hoy?","¿Me conviene hacer D?","¿Cómo voy de RIR?","¿Qué peso uso?","Mi última sesión","¿He ganado fuerza?",
+    "¿Qué ejercicio vigilar hoy?","¿Mejoro sin subir peso?","¿Qué pasa cuando duermo mal?","¿Qué decisiones han funcionado?"];
   function panel() {
     return `<details class="panel guidance" data-trainer><summary>Mi entrenador · preguntar</summary>
       <p class="small muted">Entiende preguntas sobre tu 3+1 con ejemplos en español. Usa datos locales, sin conexión. La conversación es temporal. Escribe «Recuerda que…» para guardar una preferencia tras confirmarla.</p>
       <div class="ask-list">${prompts.map(q=>`<button type="button" data-ask>${q}</button>`).join("")}</div>
       <div class="dialogue" role="log" aria-label="Consultas"></div>
+      <div class="ask-list" data-followup></div>
       <form data-question autocomplete="off"><label>Pregunta sobre tus registros
         <input type="text" maxlength="240" required placeholder="¿Cómo voy en press inclinado?" enterkeyhint="send"></label>
         <div class="row"><button class="button secondary" type="button" data-forget>Limpiar</button><button class="button" type="submit">Preguntar</button></div></form></details>`;
@@ -280,6 +298,8 @@ const Trainer=(()=>{
     const log=box.querySelector(".dialogue"), input=box.querySelector("input");
     const result=answer(question,memory.get(box));
     memory.set(box,result);
+    box.querySelector("[data-followup]").innerHTML=result.id && result.intent?
+      ["¿Y cuándo podré subir?","¿Y si descanso 30 segundos más?","¿Y tus aciertos?"].map(q=>`<button type="button" data-ask>${q}</button>`).join(""):"";
     while (log.children.length>=6) log.firstElementChild.remove();
     const item=document.createElement("div");
     item.innerHTML=`<b>${escapeHtml(question)}</b><p>${escapeHtml(result.message)}</p>`;
@@ -296,7 +316,7 @@ const Trainer=(()=>{
     if (!box) return;
     if (target.matches("[data-ask]")) ask(box,target.textContent);
     if (target.matches("[data-forget]")) {
-      memory.delete(box);box.querySelector(".dialogue").replaceChildren();box.querySelector("input").value="";
+      memory.delete(box);box.querySelector(".dialogue").replaceChildren();box.querySelector("[data-followup]").replaceChildren();box.querySelector("input").value="";
     }
   });
   return {answer,classify,panel,identify,normalize};

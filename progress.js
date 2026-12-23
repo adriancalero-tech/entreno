@@ -55,6 +55,7 @@ const record=v=>v && typeof v==="object" && !Array.isArray(v);
 const metricValue=v=>Number.isFinite(v) && v>0 && v<=1000;
 function validateTracking(settings) {
   Personal.validate(settings.coachMemory,settings.localVoice);
+  if (settings.voiceMode!==undefined && !["rest","alerts","full"].includes(settings.voiceMode)) throw Error("Modo de voz no válido.");
   Equipment.validate(settings.gear);
   const {loadLinks=[],measurements=[],personalGoal="",recycle=[]}=settings;
   if (!Array.isArray(loadLinks) || !loadLinks.every(l=>record(l) &&

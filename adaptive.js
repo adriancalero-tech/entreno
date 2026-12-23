@@ -51,7 +51,8 @@ const Adaptive=(()=>{
   function confidence(ex,plan,now=Date.now()) {
     const i=ex.workingSets.findIndex(t=>!t.completed), target=plan.targets?.[i];
     if (!target || !I.identified(ex.variant)) return {level:"insuficiente",n:0};
-    const samples=evidence(ex,referenceHistory(ex.id).filter(s=>Date.parse(s.finishedAt)<=now),I.dateKey(now));
+    const history=referenceHistory(ex.id).filter(s=>Date.parse(s.finishedAt)<=now);
+    const samples=evidence(ex,history,I.dateKey(now));
     const streak=[];
     for (const p of samples) {
       if (kg(p)!==target.weight || streak.length===6) break;
@@ -64,14 +65,16 @@ const Adaptive=(()=>{
     const changed=last.length && (!perf || perf.low || last.some(M.limited));
     const limited=plan.kind==="reduce" || plan.warmCaution || changed;
     const level=!samples.length?"insuficiente":limited?"baja":n>=4 && consistent?"alta":n>=2?"media":"baja";
-    let forecast=null;
+    let forecast=null, method="";
     if (n>=3 && !limited) {
       // Mediana individual ajustada por el desvío de las series ya hechas hoy.
       const typical=I.profile(ex,samples,target.weight).typical[i];
       const delta=perf?Math.round(perf.delta/perf.count):0;
-      forecast=Math.max(0,typical+delta);
+      const test=n===6?Audit.replay(Audit.clean(samples,history),I.dateKey(now),i,target.weight):null;
+      if (test?.best) method=test.name;
+      forecast=Math.max(0,(method?test.estimate:typical)+delta);
     }
-    return {level,n,forecast,feedback:feedbackText(samples),other:samples.filter(p=>kg(p)!==target.weight).length};
+    return {level,n,forecast,method,feedback:feedbackText(samples),other:samples.filter(p=>kg(p)!==target.weight).length};
   }
   function finalWarmup(ex,now) {
     const warmups=ex.warmupSets||[];
@@ -136,8 +139,8 @@ const Adaptive=(()=>{
     if (!ex.id.startsWith("3p1-")) return "";
     const i=ex.workingSets.findIndex(t=>!t.completed), prior=ex.workingSets[i-1];
     if (i<0) return "";
-    const {level,n,forecast,feedback,other}=assessment||confidence(ex,plan);
-    const expected=forecast!=null?"Estimación S"+(i+1)+": ≈"+forecast+" reps"+("repsRight" in ex.workingSets[i]?" por pierna":"")+". No es una meta.":"";
+    const {level,n,forecast,method,feedback,other}=assessment||confidence(ex,plan);
+    const expected=forecast!=null?"Estimación S"+(i+1)+": ≈"+forecast+" reps"+("repsRight" in ex.workingSets[i]?" por pierna":"")+(method?" · "+method:"")+". No es una meta.":"";
     const seconds=rest(ex,i);
     const recent=prior?.completed && I.dateKey(prior.completedAt)===I.dateKey();
     const hard=recent && I.row(prior,ex)?.rir!=null && I.row(prior,ex).rir<parseInt(prior.targetRir,10);

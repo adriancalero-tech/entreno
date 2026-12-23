@@ -69,11 +69,11 @@ const context = vm.createContext({
   }
 });
 
-let source = ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","direction.js","trainer.js","adaptive.js","review.js","interview.js","forecast.js","personal.js","companion.js","roadmap.js","lab.js","follow.js","monthly.js","patterns.js","strategy.js","weekplan.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+let source = ["insights.js","journal.js","debrief.js","mentor.js","readiness.js","direction.js","trainer.js","adaptive.js","review.js","interview.js","forecast.js","personal.js","companion.js","roadmap.js","lab.js","follow.js","monthly.js","patterns.js","strategy.js","weekplan.js","audit.js","dialog.js","live.js","equipment.js","progress.js","album.js","views.js","app.js"].map(file=>readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 source = source.replace(/\nrender\(\);\s*$/, "");
 source += `
 globalThis.api = {
-  Personal,Companion,Roadmap,Lab,Follow,Monthly,Patterns,Strategy,WeekPlan,Interview,Forecast,Adaptive,Review,Direction,Trainer,Journal,Debrief,Mentor,Readiness,Equipment,priorWeight,
+  Personal,Companion,Roadmap,Lab,Follow,Monthly,Patterns,Strategy,WeekPlan,Audit,CoachDialog,Live,Interview,Forecast,Adaptive,Review,Direction,Trainer,Journal,Debrief,Mentor,Readiness,Equipment,priorWeight,
   referenceHistory,uncertainReferences,linkOptions,groupLinks,recentEquipment,weeklyReport,weeklyWeights,plates,changeArchive,checkedSettings,resetCurrent,archivePanel,
   workoutProgram: legacyProgram, currentProgram: workoutProgram, Insights, defaults, storage, normalizeSession, createSession, progression,
   completedSetCount, totalSetCount, programWarmups, renderHistoryExercise, renderExercise, suggestedWarmupWeight,

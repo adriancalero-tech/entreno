@@ -876,7 +876,8 @@ function toggleSet(exIndex, setIndex, reviewed=false) {
     ex.status=ex.workingSets.some(item=>item.completed)?"active":"pending";
     makeExerciseCurrent(s,exIndex);
   }
-  persist(); renderSession();
+  const saved=persist(); renderSession();
+  if (saved && set.completed) Live.completed(s,ex,setIndex);
   if (s.guided && set.completed) main.querySelector(".current .coach")?.scrollIntoView({block:"start"});
 }
 
@@ -1145,7 +1146,10 @@ function finishSession() {
     const session = { ...structuredClone(active), result, finishedAt: new Date().toISOString(), timer: { status: "idle" } };
     delete session.guided; // Preferencia temporal para reanudar, no un dato deportivo.
     const next = { ...state, history: [session, ...state.history], activeSession: null };
-    if (commitSessionChange(next, dayById(active.dayId) ? "home" : "history")) notify("Entrenamiento guardado");
+    if (commitSessionChange(next, dayById(active.dayId) ? "home" : "history")) {
+      notify("Entrenamiento guardado");
+      Live.finish(session);
+    }
   });
   if (result === "complete") return finish();
   const skipped = active.exercises.filter(ex => exerciseStatus(ex) === "skipped").map(ex => ex.name);
@@ -1280,6 +1284,7 @@ document.addEventListener("click", event => {
 
 document.addEventListener("change", event => {
   if(!storage.readError && event.target.matches("[data-voice]")) return Companion.toggle(event.target);
+  if(!storage.readError && event.target.matches("[data-voice-mode]")) return Live.change(event.target);
   if(!storage.readError && event.target.matches("[data-hardest]")) return Interview.respond(event.target);
   if(!storage.readError && event.target.matches("[data-short-plan],[data-focus]")) return Forecast.refreshBudget();
   if(!storage.readError && trackingChange(event.target))return;
