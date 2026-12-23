@@ -9,8 +9,8 @@ const Lab=(()=>{
   const names=["Media reciente","Media ponderada","Tendencia lineal","Tendencia moderada"];
   const levels=["alta","media","baja","insuficiente"];
 
-  function samples(ex,now) {
-    const history=referenceHistory(ex.id,true).filter(s=>Date.parse(s.finishedAt)<=now);
+  function samples(ex,now,source) {
+    const history=source||referenceHistory(ex.id,true).filter(s=>Date.parse(s.finishedAt)<=now);
     const closed=new Map();
     for (const s of history) for (const e of s.exercises) closed.set(e,s);
     // Excluir exposiciones que no estaban disponibles al cerrar ese día.

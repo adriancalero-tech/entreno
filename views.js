@@ -191,12 +191,12 @@ function weekPanel(today) {
     const label=fmtDay(date,{weekday:"short",day:"numeric",month:"short"});
     return `<label class="slot"><span>${label}</span>${trained||plan
       ?`<small>${trained?"Entreno registrado":dayLabel(plan.dayId)}</small>`
-      :`<select data-slot="${date}"><option value="0">No disponible</option>${[30,45,60,75,90,120,360].map(n=>opt(n,n===360?"Sin límite":n+" min",0)).join("")}</select>`}</label>`;
+      :`<select data-slot="${date}"><option value="0">No disponible</option>${WeekPlan.options.map(n=>opt(n,n===360?"Sin límite":n+" min",0)).join("")}</select>`}</label>`;
   }).join("");
   return `<details class="panel compact smart-week" data-week="${today}"><summary>Organizar mis próximos 7 días<small>Según tu tiempo, tu ciclo y los descansos</small></summary>
     ${state.activeSession?'<p class="small">Termina o cancela la sesión abierta para calcular la semana con el ciclo actualizado.</p>':`
     <p class="small">Elige cuándo puedes entrenar. Los planes guardados se respetan. Si faltas un día, vuelve a calcular con las fechas libres.</p>
-    ${choices}
+    ${WeekPlan.controls()}${choices}
     ${intro?'<p class="small muted">Primeras cuatro semanas: solo se proponen A, B y C. D sigue disponible manualmente.</p>':
       '<label class="allow-d"><input type="checkbox" data-optional> Incluir D si hay margen</label>'}
     <button class="button full secondary" data-action="preview-week">Proponer semana</button>
@@ -210,10 +210,8 @@ function handleWeek(button,today) {
   const slots=Object.fromEntries([...panel.querySelectorAll("[data-slot]")].map(s=>[s.dataset.slot,Number(s.value)]));
   const out=panel.querySelector("[data-preview]");
   const optional=!!panel.querySelector("[data-optional]")?.checked;
-  const {intro}=recoveryPlan({exercises:[]});
-  const {added,reasons}=Insights.week({today,next:cycleState().next.id,history:state.history,plans:state.plans,
-    slots,optional,intro,well:todayWellness(),now:Date.now()});
-  const signature=JSON.stringify(added);
+  const {added,reasons,note}=WeekPlan.propose(panel,today,slots,optional);
+  const signature=JSON.stringify({added,note});
   if (button.dataset.action==="add-week" && added.length && out.dataset.signature===signature) {
     const plans=added.map(({date,dayId})=>({id:uid(),date,dayId}));
     if (replaceFeatureState({...state,plans:[...state.plans,...plans]})) {
@@ -222,11 +220,13 @@ function handleWeek(button,today) {
     return;
   }
   out.dataset.signature=signature;
-  out.innerHTML=added.length?`<h3>Tu propuesta</h3>${added.map(p=>`<div class="week-pick"><span>${fmtDay(p.date,{weekday:"short",day:"numeric",month:"short"})} · ≈${p.minutes} min${p.estimated?"*":""}</span><b>${dayLabel(p.dayId)}</b>
+  out.innerHTML=added.length?`<h3>Tu propuesta</h3>${added.map(p=>`<div class="week-pick"><span>${fmtDay(p.date,{weekday:"short",day:"numeric",month:"short"})} · ${p.short?"Hueco corto: "+slots[p.date]+" min":"≈"+p.minutes+" min"+(p.estimated?"*":"")}</span><b>${dayLabel(p.dayId)}</b>
+    ${p.short?`<small>${escapeHtml(p.short)} La agenda guarda solo la fecha y la sesión, sin recortar la plantilla.</small>`:""}
     ${p.close?'<small>Dos fechas de diferencia con trabajo coincidente. Revisa las horas.</small>':""}</div>`).join("")}
     <p class="small muted">${added.some(p=>p.estimated)?"* 60 min sin duración histórica. ":""}Fechas sin hora: comprueba que tienes unas 48–72 h entre estímulos coincidentes. D es opcional.</p>
     <button class="button full" data-action="add-week">Añadir a mi agenda (${added.length})</button>`
     :`<p class="small">${Object.values(slots).some(Boolean)?"No hay hueco para la siguiente sesión. Revisa "+(reasons.join(", ")||"los planes existentes")+". Puedes planificar manualmente.":"Elige al menos un día disponible."}</p>`;
+  if (note) out.insertAdjacentHTML("afterbegin",`<p class="small">${escapeHtml(note)}</p>`);
 }
 function renderCalendar() {
   setHeader("AGENDA","PLAN FLEXIBLE");
@@ -353,6 +353,7 @@ function renderEvolution() {
     <details><summary>Ver recuentos y grupos musculares</summary><p class="small">${points.map(p=>fmtDay(p.date,{day:"numeric",month:"short",year:"numeric"})+": "+p.value).join(" · ")}</p>
     ${[...stats.muscles].sort((a,b)=>b[1]-a[1]).map(([m,n])=>`<div class="row small"><span>${escapeHtml(m)}</span><strong>${n} series</strong></div>`).join("")||"Sin series registradas."}
     <p class="small muted">Una efectiva cuenta una vez, en su grupo principal. Sentadilla y búlgaras: cuádriceps; peso muerto y curl femoral: cadena posterior. Sin atribución segura: sin clasificar.</p></details></section>
+    ${Patterns.general()}
     <section class="panel"><p class="eyebrow">MISMA VARIANTE · MISMO EQUIPO</p><h2>Por ejercicio</h2><div class="feature-fields">
     <label>Ejercicio<select data-feature="exercise">${[...catalog].map(([id,name])=>opt(id,name+(id.startsWith("3p1-")?"":" · rutina anterior"),uiStats.id)).join("")}</select></label>
     <label>Variante exacta<select data-feature="variant">${variants.size?[...variants].map(([id,v])=>opt(id,v,uiStats.variant)).join(""):opt("","Sin variante identificada","")}</select></label></div>
@@ -361,6 +362,7 @@ function renderEvolution() {
     ${plot(records.map(p=>({date:p.date,value:metric(p)})),metricNames[uiStats.metric]+(uiStats.metric==="reps"&&ref!==null?" · "+fmtN(ref)+" kg":""),unit)}
     ${relativeLoad(records)}
     ${Roadmap.panel(uiStats.id,uiStats.variant)}
+    ${Patterns.panel(uiStats.id,uiStats.variant)}
     ${Lab.panel(uiStats.id,uiStats.variant)}
     ${Forecast.panel(uiStats.id,uiStats.variant)}
     ${Mentor.profile(uiStats.id,uiStats.variant,from,today)}
@@ -461,9 +463,8 @@ function featureClick(button) {
   return true;
 }
 function featureChange(el) {
-  if (el.matches("[data-slot], [data-optional]")) {
-    const out=el.closest("[data-week]").querySelector("[data-preview]");
-    out.replaceChildren();delete out.dataset.signature;return true;
+  if (el.matches("[data-slot], [data-optional], [data-limit], [data-short-week], [data-when]")) {
+    WeekPlan.clear(el.closest("[data-week]"));return true;
   }
   if (el.matches("[data-agenda-kind], [data-agenda-date]")) {
     const date=main.querySelector("[data-agenda-date]").value;

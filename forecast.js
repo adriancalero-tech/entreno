@@ -134,17 +134,23 @@ const Forecast=(()=>{
       <div class="pulse-options"><button type="button" data-try="same">Repetir</button><button type="button" data-try="extra">+2,5 kg</button><button type="button" data-try="custom">Calcular</button></div>
       <p class="small" role="status" data-estimate>${escapeHtml(describe(data,weight,day,ex))}</p>
       <p class="small"><strong>¿Y si paro 14 días desde hoy?</strong> ${pause}</p>
+      <div data-outlook>${Strategy.render(ex,c,now)}</div>
       ${score(replay(ex,history,day))}</div>`;
   }
   function simulate(button) {
     const box=button.closest("[data-forecast]"), output=box.querySelector("[data-estimate]");
     const ex=patterns(uiStats.id,uiStats.variant)[Number(box.dataset.forecast)];
     if (!ex) return;
-    const c=context(ex,Date.now());
+    const now=Date.now(), c=context(ex,now);
+    const outlook=box.querySelector("[data-outlook]");
+    const open=outlook.querySelector("details")?.open;
+    outlook.replaceChildren();
     if (c.warning) {output.textContent=c.warning;return;}
     const input=box.querySelector("[data-sim-kg]");
     if (button.dataset.try!=="custom") input.value=String(kg(c.last)+(button.dataset.try==="extra"?2.5:0));
     output.textContent=describe(c.data,input.valueAsNumber,c.day,ex);
+    outlook.innerHTML=Strategy.render(ex,c,now,input.valueAsNumber);
+    if (open && outlook.querySelector("details")) outlook.querySelector("details").open=true;
   }
   function panel(id,variant) {
     return patterns(id,variant).length?`<details data-simulator><summary>¿Y si cambio el peso?</summary>

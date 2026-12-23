@@ -29,6 +29,119 @@ export function verifyInsights(api,check,saved) {
   };
   const learn=api.Adaptive, coach84=api.Review;
   const F=api.Forecast, V=api.Interview;
+  const {Patterns:K,Strategy:S,WeekPlan:W}=api;
+  check("9.3 · curva por equipo, RIR inicial comparable y caída atípica; los datos no cambian",()=>{
+    const h=series([10,10,10,10,10]), ex=h[0].exercises[0];
+    h[3].exercises[0].workingSets[2].reps="7";
+    h[4].exercises[0].workingSets.forEach(t=>t.variant="Multipower 8");
+    const data=seed81(h), raw=JSON.stringify(data);
+    const db=K.snapshot(now81),rows=K.points(ex,db);
+    assert.equal(rows.length,4);
+    assert.match(K.curve(rows),/estimación del margen/);
+    rows[0].rows[0].rir=3;
+    assert.doesNotMatch(K.curve(rows),/estimación del margen/);
+    assert.match(K.detail(ex,db),/S1 10/);
+    assert.match(K.detail(ex,db),/Otro equipo: 1/);
+    assert.equal(JSON.stringify(data),raw);
+    seed81();
+  });
+  check("9.3 · separación observada, varias ventanas, parciales, sin fechas futuras u omitidas",()=>{
+    const h=[-17,-14,-12,-8,-6,-2,1].map(n=>entry(b,1,I.plus(today,n),60,11,"Máquina 5"));
+    const ex=h[0].exercises[1];
+    h.push(entry(b,1,today,60,11,"Máquina 5"));
+    h.at(-1).exercises[1].status="skipped";
+    const data=seed81(h);
+    data.wellness=[{date:today,fatigue:"Alta"},{date:I.plus(today,1),fatigue:"Alta"}];
+    const db=K.snapshot(now81), changes=K.comparisons(db);
+    assert.equal(K.points(ex,db).length,6);
+    assert.deepEqual(plain(K.recovery(changes).map(g=>g.length)),[2,3]);
+    const spans=K.windows(db,changes);
+    assert.deepEqual(plain(spans.map(s=>s.days)),[7,14,28,56]);
+    assert.equal(spans[0].recent.sets,4);
+    assert.equal(spans[0].recent.fatigue,1);
+    assert.equal(spans[0].before.sets,4);
+    assert.match(K.profile(db,changes),/cadena posterior.*12 series.*72–168 h/s);
+    seed81();
+  });
+  check("9.4 · mejora oculta, técnica y diferencias por lado con un mínimo de tres días",()=>{
+    const h=[-12,-9,-6,-3].map(n=>entry(c,2,I.plus(today,n),20,10,"Mancuernas"));
+    for (const s of h) for (const t of s.exercises[2].workingSets) t.repsRight="12";
+    h[0].exercises[2].workingSets[0].formGrade="Mejorable";
+    for (const t of h[3].exercises[2].workingSets) {t.actualRir="3";t.formGrade="Limpia";}
+    const ex=h[0].exercises[2],data=seed81(h);
+    data.settings.measurements=[{date:I.plus(today,-6),kg:80},{date:I.plus(today,-3),kg:79}];
+    const db=K.snapshot(now81), rows=K.points(ex,db);
+    assert.equal(rows.length,3);assert.equal(K.sides(rows.slice(1)),"");
+    const html=K.detail(ex,db);
+    assert.match(html,/derecha en 3\/3/);
+    assert.match(html,/Más RIR/);assert.match(html,/limpia/);assert.match(html,/menor peso corporal/);
+    seed81();
+  });
+  check("9.4 · interferencia por orden real, bajo RIR, días separados y etiqueta escapada",()=>{
+    const h=series([8,9,10,10],2,"Máquina 4"), ex=h[0].exercises[2];
+    for (const [i,s] of h.entries()) {
+      const earlier=s.exercises[0];
+      earlier.name="<img>";
+      for (const t of earlier.workingSets) Object.assign(t,{completed:true,weight:"50",reps:"9",actualRir:i<2?"1":"2",
+        completedAt:I.sessionDate(s)+"T09:30:00Z",variant:"Barra"});
+    }
+    const data=seed81(h), report=()=>K.detail(ex,K.snapshot(now81));
+    assert.match(report(),/bajo su RIR/);assert.doesNotMatch(report(),/<img>/);
+    for(const s of h.slice(2)) for (const t of s.exercises[0].workingSets) t.completedAt=s.finishedAt;
+    assert.doesNotMatch(report(),/bajo su RIR/);
+    data.wellness=h.map((s,i)=>({date:I.sessionDate(s),sleep:i%2?"Bueno":"Malo"}));
+    assert.match(report(),/Sueño bueno/);
+    seed81();
+  });
+  check("9.5 · escenarios por serie, interpolación acotada, horizonte limitado y prudencia",()=>{
+    const h=series([7,7,8,8,9,9]), data=seed81(h), ex=F.patterns(exercise.id,"Barra")[0];
+    h.forEach(s=>s.exercises[0].workingSets[2].reps="6");
+    const snap=JSON.stringify(data), ctx=F.context(ex,now81);
+    const own=S.compare(ctx.data,60,today);
+    assert.deepEqual(plain(own.reps),[8,8,6]);
+    assert.equal(S.compare(ctx.data,61,today),null);
+    const html=S.render(ex,ctx,now81);
+    assert.match(html,/Si mantienes el margen/);
+    assert.doesNotMatch(html,/65 kg/);
+    assert.equal(S.render(ex,{warning:"Sin datos"},now81),"");
+    assert.equal(JSON.stringify(data),snap);
+    for(const s of h.slice(-3)) for (const t of s.exercises[0].workingSets) {t.weight="65";t.reps="6";}
+    const points=K.points(ex,K.snapshot(now81));
+    assert.equal(S.compare(points,62.5,today).interpolated,true);
+    assert.equal(S.compare(points,67.5,today),null);
+    data.wellness.push({date:today,pain:"Articular"});
+    assert.equal(S.render(ex,F.context(ex,now81),now81),"");
+    seed81();
+  });
+  check("9.5 · disponibilidad Madrid, sin duplicados, límites y parciales optativos",()=>{
+    assert.deepEqual(plain(W.parse("Domingo 35 min, miércoles una hora y sábado",today)),
+      {"2026-04-05":35,"2026-04-08":60,"2026-04-11":360});
+    for (const bad of ["no lunes","lunes y lunes","jueves 0 min","lunes o martes","martes 99",""])
+      assert.equal(W.parse(bad,today),null);
+    const params={today,next:a.id,history:[],plans:[],intro:false,optional:false,now:now81,limit:2,
+      slots:W.parse("domingo 35 min, miércoles 60 min y sábado 90 min",today)};
+    assert.equal(I.week({...params,limit:1}).added.length,1);
+    assert.equal(I.week({...params,short:true}).added.length,2);
+    assert.ok(!I.week({...params,short:true}).added.some(p=>p.short));
+    params.slots=W.parse("domingo 35 min y miércoles una hora",today);
+    assert.equal(I.week(params).added.length,1);
+    assert.match(I.week({...params,short:true}).added[0].short,/35 min/);
+  });
+  check("9.5 · D opcional respeta A cercana, fatiga de parciales y prioridades",()=>{
+    const data=seed81([entry(a,0,I.plus(today,-4))]);
+    data.history[0].exitSurvey={reason:"Fatiga"};
+    const prefs=W.preferences(K.snapshot(now81));
+    assert.equal(prefs.avoidD,true);
+    const params={today,next:d.id,history:[],plans:[],intro:false,optional:true,now:now81,prefs,
+      slots:W.parse("domingo y jueves",today)};
+    assert.ok(!I.week(params).added.some(p=>p.dayId===d.id));
+    prefs.avoidD=false;
+    assert.equal(I.week({...params,slots:W.parse("domingo, jueves y sábado",today),
+      plans:[{id:"fixed",date:I.plus(today,2),dayId:a.id}]}).added.some(p=>p.dayId===d.id),false);
+    assert.equal(I.week({...params,slots:W.parse("domingo, miércoles, jueves y sábado",today),
+      next:a.id,limit:1}).added[0].dayId,a.id);
+    seed81();
+  });
   const {Lab:L,Follow:U,Monthly:N}=api;
   check("9.0 · contraste temporal, regularización, empate, umbral y anomalía",()=>{
     assert.equal(L.model([6,7,8]),null);

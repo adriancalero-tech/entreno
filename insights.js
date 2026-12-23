@@ -85,7 +85,7 @@ const Insights = (() => {
     return {minutes:times.length?Math.ceil(median(times)):60,estimated:!times.length};
   }
   // Explora solo siete fechas. Los planes previos son citas fijas, no trabajo realizado.
-  function week({today,next,history,plans,slots,optional,intro,well,now}) {
+  function week({today,next,history,plans,slots,optional,intro,well,now,limit=4,short=false,prefs}) {
     const order=workoutProgram.days.map(d=>d.id);
     const dates=Array.from({length:7},(_,i)=>plus(today,i));
     const trained=new Set(history.filter(s=>s.finishedAt).map(sessionDate));
@@ -94,6 +94,7 @@ const Insights = (() => {
     const used=new Set(fixed.filter(p=>dates.includes(p.date)).map(p=>p.dayId));
     const previous=history.filter(s=>Date.parse(s.finishedAt)<=now);
     const hints=new Map(order.map(id=>[id,durationHint(id,previous)]));
+    const budgets=new Map();
     const muscles=id=>new Set(dayById(id)?.exercises.flatMap(ex=>musclesFor(ex.id))||[]);
     const groups=new Map(order.map(id=>[id,muscles(id)]));
     const recent=[];
@@ -121,7 +122,7 @@ const Insights = (() => {
     let best=[],score=-1;
     const reasons=new Set();
     function visit(i,cursor,added,value) {
-      if (i===dates.length) {
+      if (i===dates.length || added.length>=limit) {
         if (value>score) { best=added;score=value; }
         return;
       }
@@ -130,18 +131,30 @@ const Insights = (() => {
         visit(i+1,pinned?(order.indexOf(pinned.dayId)+1)%4:cursor,added,value);
         return;
       }
-      for (const index of cursor===3?(optional&&!intro?[3,0]:[0]):[cursor]) {
+      for (const index of cursor===3?(optional&&!intro&&!prefs?.avoidD?[3,0]:[0]):[cursor]) {
         const dayId=order[index],hint=hints.get(dayId);
         if (used.has(dayId) || added.some(p=>p.dayId===dayId)) continue;
-        if (hint.minutes>slots[date]) { reasons.add("tiempo disponible");continue; }
+        const key=dayId+":"+slots[date], day=dayById(dayId);
+        const compact=hint.minutes>slots[date];
+        if (compact) {
+          if (!short || index===3) { reasons.add("tiempo disponible");continue; }
+          if (!budgets.has(key)) budgets.set(key,Direction.budget(day,slots[date]));
+          if (!budgets.get(key).chosen.length) { reasons.add("tiempo disponible");continue; }
+        }
         if (date===today && caution(well,dayById(dayId).exercises.some(e=>(e.group||dayById(dayId).group)==="lower"))) {
           reasons.add("recuperación de hoy");continue;
         }
         const gap=separation(dayId,date,added);
         if (gap<2) { reasons.add("solapamiento muscular");continue; }
+        // D nunca desplaza A. Con fechas sin hora, reservar margen adicional.
+        if (prefs && index===3 && fixed.some(p=>p.dayId===order[0] && p.date>date && days(date,p.date)<3)) continue;
+        if (prefs && index===0 && added.some(p=>p.dayId===order[3] && days(p.date,date)<3)) continue;
         const proposal={date,dayId,...hint,close:gap===2};
-        // Prioridad: principales, luego D solicitada, separación y fecha temprana.
-        visit(i+1,(index+1)%4,[...added,proposal],value+(index===3?100:1000)+(gap===3?10:0)-i);
+        if (compact) proposal.short=budgets.get(key).text;
+        const extra=prefs?.prefer.some(m=>groups.get(dayId).has(m)) && gap===3?20:0;
+        const time=prefs?.time.has(dayId)?Math.min(16,Math.floor(slots[date]/5)):0;
+        const points=(index===3?100:1000)-(compact?180:0)+(gap===3?10:0)+extra+time-i;
+        visit(i+1,(index+1)%4,[...added,proposal],value+points);
       }
       visit(i+1,cursor,added,value);
     }
